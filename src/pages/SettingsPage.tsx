@@ -429,6 +429,14 @@ export function SettingsPage({
                 ? `Registered · ${settings.shortcut.mode}`
                 : settings.shortcut.message}
             </p>
+            {!settings.shortcut.registered &&
+            navigator.userAgent.includes("Linux") ? (
+              <p className="border-t border-line px-5 py-2.5 text-[10px] leading-4 text-faint">
+                Wayland needs a desktop with the GlobalShortcuts portal
+                (GNOME 48+, KDE). On older GNOME/Wayland, sign in with X11 or
+                add a custom shortcut in the desktop settings.
+              </p>
+            ) : null}
           </section>
 
           <section className="overflow-hidden rounded-2xl border border-line bg-surface">

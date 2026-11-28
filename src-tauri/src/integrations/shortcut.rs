@@ -4,7 +4,6 @@ use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
 use futures_util::StreamExt;
 use tauri::{AppHandle, Manager};
 
-#[cfg(not(target_os = "linux"))]
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use crate::state::ShortcutStatus;
@@ -22,6 +21,56 @@ const NOTE_TRIGGER: &str = "CTRL+ALT+n";
 const PORTAL_APP_ID: &str = "dev.growlog.dev";
 #[cfg(all(target_os = "linux", not(debug_assertions)))]
 const PORTAL_APP_ID: &str = "dev.growlog";
+
+#[cfg(target_os = "linux")]
+pub fn plugin_available() -> bool {
+    std::env::var_os("DISPLAY").is_some()
+}
+
+#[cfg(target_os = "linux")]
+fn x11_session() -> bool {
+    std::env::var("XDG_SESSION_TYPE").is_ok_and(|value| value.eq_ignore_ascii_case("x11"))
+        || (std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_some())
+}
+
+fn register_plugin_shortcuts(app: &AppHandle) -> Result<(), String> {
+    let open_handle = app.clone();
+    let open = app.global_shortcut().on_shortcut(
+        "CommandOrControl+Alt+G",
+        move |_app, _shortcut, event| {
+            if event.state == ShortcutState::Pressed
+                && let Err(error) = crate::commands::windows::show_main_window(&open_handle)
+            {
+                tracing::warn!("global shortcut failed to show Growlog: {error}");
+            }
+        },
+    );
+
+    let note_handle = app.clone();
+    let note = app.global_shortcut().on_shortcut(
+        "CommandOrControl+Alt+N",
+        move |_app, _shortcut, event| {
+            if event.state == ShortcutState::Pressed
+                && let Err(error) = crate::commands::windows::show_capture_window(&note_handle)
+            {
+                tracing::warn!("global shortcut failed to show quick note: {error}");
+            }
+        },
+    );
+
+    let open_error = open.err();
+    let note_error = note.err();
+    if open_error.is_none() && note_error.is_none() {
+        tracing::info!("registered global shortcuts with the OS plugin");
+        set_status(app, "plugin", true, "Registered with the operating system.");
+        Ok(())
+    } else {
+        Err(open_error
+            .or(note_error)
+            .map(|error| error.to_string())
+            .unwrap_or_else(|| "unknown shortcut error".to_string()))
+    }
+}
 
 fn set_status(app: &AppHandle, mode: &str, registered: bool, message: &str) {
     if let Some(state) = app.try_state::<crate::state::AppState>()
@@ -57,6 +106,24 @@ pub fn start(app: AppHandle) {
         return;
     }
 
+    if x11_session() {
+        // The plugin dispatches to the main thread internally; registering from
+        // the setup callback blocks the event loop on X11. Run it on the async
+        // runtime so the window and event loop can start first.
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = register_plugin_shortcuts(&app) {
+                tracing::warn!("X11 global shortcut registration failed: {error}");
+                set_status(
+                    &app,
+                    "unavailable",
+                    false,
+                    &format!("Global shortcuts unavailable on X11: {error}"),
+                );
+            }
+        });
+        return;
+    }
+
     // Anchor the portal permission dialog as well as we safely can: raise the
     // main window first. We intentionally do not pass an ashpd raw Wayland
     // parent handle here; exporting GTK3's surface through a separate
@@ -76,13 +143,32 @@ pub fn start(app: AppHandle) {
     // identifier into the async shortcut task.
     tauri::async_runtime::spawn(async move {
         if let Err(error) = register_portal(&app).await {
-            tracing::warn!("global shortcut registration failed: {error}");
-            set_status(
-                &app,
-                "unavailable",
-                false,
-                &format!("Global shortcuts unavailable: {error}"),
-            );
+            tracing::warn!("portal shortcut registration failed: {error}");
+            if plugin_available() {
+                match register_plugin_shortcuts(&app) {
+                    Ok(()) => {
+                        tracing::info!("using the X11 fallback for global shortcuts");
+                    }
+                    Err(plugin_error) => {
+                        tracing::warn!("X11 shortcut fallback failed: {plugin_error}");
+                        set_status(
+                            &app,
+                            "unavailable",
+                            false,
+                            &format!(
+                                "Global shortcuts unavailable. Portal: {error}. X11 fallback: {plugin_error}"
+                            ),
+                        );
+                    }
+                }
+            } else {
+                set_status(
+                    &app,
+                    "unavailable",
+                    false,
+                    &format!("Global shortcuts unavailable: {error}"),
+                );
+            }
         }
     });
 }
@@ -193,49 +279,15 @@ pub fn start(app: AppHandle) {
         return;
     }
 
-    let open_handle = app.clone();
-    let open = app.global_shortcut().on_shortcut(
-        "CommandOrControl+Alt+G",
-        move |_app, _shortcut, event| {
-            if event.state == ShortcutState::Pressed
-                && let Err(error) = crate::commands::windows::show_main_window(&open_handle)
-            {
-                tracing::warn!("global shortcut failed to show Growlog: {error}");
-            }
-        },
-    );
-
-    let note_handle = app.clone();
-    let note = app.global_shortcut().on_shortcut(
-        "CommandOrControl+Alt+N",
-        move |_app, _shortcut, event| {
-            if event.state == ShortcutState::Pressed
-                && let Err(error) = crate::commands::windows::show_capture_window(&note_handle)
-            {
-                tracing::warn!("global shortcut failed to show quick note: {error}");
-            }
-        },
-    );
-
-    let open_error = open.err();
-    let note_error = note.err();
-    if open_error.is_none() && note_error.is_none() {
-        set_status(
-            &app,
-            "plugin",
-            true,
-            "Registered with the operating system.",
-        );
-    } else {
-        let message = open_error
-            .or(note_error)
-            .map(|error| error.to_string())
-            .unwrap_or_default();
-        set_status(
-            &app,
-            "unavailable",
-            false,
-            &format!("Global shortcuts unavailable: {message}"),
-        );
-    }
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = register_plugin_shortcuts(&app) {
+            tracing::warn!("global shortcut registration failed: {error}");
+            set_status(
+                &app,
+                "unavailable",
+                false,
+                &format!("Global shortcuts unavailable: {error}"),
+            );
+        }
+    });
 }
