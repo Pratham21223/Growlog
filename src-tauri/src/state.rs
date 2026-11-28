@@ -1,0 +1,36 @@
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::RwLock;
+
+use rusqlite::Connection;
+
+use crate::paths::AppPaths;
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutStatus {
+    pub mode: String,
+    pub registered: bool,
+    pub open_trigger: String,
+    pub trigger: String,
+    pub message: String,
+}
+
+impl Default for ShortcutStatus {
+    fn default() -> Self {
+        Self {
+            mode: "pending".to_string(),
+            registered: false,
+            open_trigger: "Ctrl+Alt+G".to_string(),
+            trigger: "Ctrl+Alt+N".to_string(),
+            message: "Registering the global shortcuts…".to_string(),
+        }
+    }
+}
+
+pub struct AppState {
+    pub db: Mutex<Connection>,
+    pub paths: AppPaths,
+    pub vault_path: RwLock<PathBuf>,
+    pub shortcut: Mutex<ShortcutStatus>,
+}
