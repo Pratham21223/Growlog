@@ -1,0 +1,1254 @@
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
+use walkdir::WalkDir;
+
+use crate::db::repositories::scopes as scope_repo;
+use crate::domain::scope;
+use crate::error::AppError;
+use crate::time::now_utc;
+use crate::vault::atomic_write;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteSummary {
+    pub id: String,
+    pub title: String,
+    pub scope_id: Option<String>,
+    pub scope_name: Option<String>,
+    pub scope_color: Option<String>,
+    pub scope_icon: Option<String>,
+    pub file_path: String,
+    pub state: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub archived_at: Option<String>,
+    pub file_modified_at: Option<i64>,
+    pub pinned: bool,
+    pub last_viewed_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteDetail {
+    pub note: NoteSummary,
+    pub body: String,
+    pub file_modified_at: Option<i64>,
+    pub missing: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Attachment {
+    pub id: String,
+    pub note_id: String,
+    pub file_path: String,
+    pub mime_type: String,
+    pub byte_size: i64,
+    pub original_name: Option<String>,
+    pub created_at: String,
+    pub markdown: String,
+}
+
+const SELECT_NOTE: &str = "
+    SELECT n.id, n.title, n.scope_id, s.name, s.color, s.icon,
+           n.file_path, n.state, n.created_at, n.updated_at, n.archived_at,
+           n.file_modified_at, n.pinned, n.last_viewed_at
+    FROM notes n
+    LEFT JOIN scopes s ON s.id = n.scope_id
+";
+
+fn map_note(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteSummary> {
+    Ok(NoteSummary {
+        id: row.get(0)?,
+        title: row.get(1)?,
+        scope_id: row.get(2)?,
+        scope_name: row.get(3)?,
+        scope_color: row.get(4)?,
+        scope_icon: row.get(5)?,
+        file_path: row.get(6)?,
+        state: row.get(7)?,
+        created_at: row.get(8)?,
+        updated_at: row.get(9)?,
+        archived_at: row.get(10)?,
+        file_modified_at: row.get(11)?,
+        pinned: row.get::<_, i64>(12)? != 0,
+        last_viewed_at: row.get(13)?,
+    })
+}
+
+fn note_slug(title: &str) -> String {
+    let slug = scope::slugify(title);
+    if slug == "scope" {
+        "note".to_string()
+    } else {
+        slug
+    }
+}
+
+fn mtime_ms(path: &Path) -> Option<i64> {
+    fs::metadata(path)
+        .ok()
+        .and_then(|metadata| metadata.modified().ok())
+        .and_then(|modified| modified.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis() as i64)
+}
+
+fn unique_note_path(
+    vault_path: &Path,
+    folder: &str,
+    slug: &str,
+) -> Result<(String, PathBuf), AppError> {
+    let directory = vault_path.join(folder);
+    fs::create_dir_all(&directory)
+        .map_err(|error| AppError::io(format!("Cannot create {}", directory.display()), error))?;
+
+    for suffix in 0..10_000 {
+        let file_name = if suffix == 0 {
+            format!("{slug}.md")
+        } else {
+            format!("{slug}-{}.md", suffix + 1)
+        };
+        let absolute = directory.join(&file_name);
+        if !absolute.exists() {
+            let relative = format!("{folder}/{file_name}");
+            return Ok((relative, absolute));
+        }
+    }
+    Err(AppError::new(
+        "conflict",
+        "Could not allocate a unique note file name.",
+    ))
+}
+
+fn normalize_relative(path: &Path) -> String {
+    path.components()
+        .map(|component| component.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn split_frontmatter(content: &str) -> (Option<&str>, &str) {
+    if let Some(rest) = content.strip_prefix("---\n")
+        && let Some(end) = rest.find("\n---\n")
+    {
+        return (Some(&rest[..end]), &rest[end + 5..]);
+    }
+    (None, content)
+}
+
+#[derive(Debug, Default)]
+struct ParsedFrontmatter {
+    id: Option<String>,
+    title: Option<String>,
+    scope_set: bool,
+    scope_slug: Option<String>,
+    archived: Option<bool>,
+    created_at: Option<String>,
+}
+
+fn parse_frontmatter(frontmatter: Option<&str>) -> ParsedFrontmatter {
+    let Some(frontmatter) = frontmatter else {
+        return ParsedFrontmatter::default();
+    };
+    let mut parsed = ParsedFrontmatter::default();
+    for line in frontmatter.lines() {
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
+        let key = key.trim();
+        let value = value.trim();
+        match key {
+            "growlog_id" => {
+                if !value.is_empty() {
+                    parsed.id = Some(value.trim_matches(['"', '\'']).to_string());
+                }
+            }
+            "title" => {
+                parsed.title = Some(if value.starts_with('"') {
+                    serde_json::from_str(value).unwrap_or_else(|_| value.to_string())
+                } else {
+                    value.to_string()
+                });
+            }
+            "scope" => {
+                parsed.scope_set = true;
+                parsed.scope_slug = if value.is_empty() || value == "null" {
+                    None
+                } else {
+                    Some(value.trim_matches(['"', '\'']).to_string())
+                };
+            }
+            "archived" => parsed.archived = Some(value == "true"),
+            "created_at" if !value.is_empty() => {
+                parsed.created_at = Some(value.to_string());
+            }
+            _ => {}
+        }
+    }
+    parsed
+}
+
+fn render_note(
+    id: &str,
+    title: &str,
+    scope_slug: Option<&str>,
+    created_at: &str,
+    updated_at: &str,
+    archived: bool,
+    body: &str,
+) -> String {
+    let title = serde_json::to_string(title).unwrap_or_else(|_| "\"\"".to_string());
+    let scope_line = match scope_slug {
+        Some(value) => format!("scope: {value}"),
+        None => "scope: null".to_string(),
+    };
+    format!(
+        "---\ngrowlog_id: {id}\ntitle: {title}\n{scope_line}\ncreated_at: {created_at}\nupdated_at: {updated_at}\narchived: {archived}\n---\n\n{body}"
+    )
+}
+
+fn title_from_filename(path: &Path) -> String {
+    path.file_stem()
+        .and_then(|value| value.to_str())
+        .map(|value| {
+            value
+                .replace(['-', '_'], " ")
+                .split_whitespace()
+                .map(|word| {
+                    let mut characters = word.chars();
+                    match characters.next() {
+                        Some(first) => {
+                            first.to_uppercase().collect::<String>() + characters.as_str()
+                        }
+                        None => String::new(),
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "Untitled note".to_string())
+}
+
+fn scope_slug_for(
+    connection: &Connection,
+    scope_id: Option<&str>,
+) -> Result<Option<String>, AppError> {
+    match scope_id {
+        Some(id) => Ok(scope_repo::find_by_id(connection, id)?.map(|scope| scope.slug)),
+        None => Ok(None),
+    }
+}
+
+fn scope_id_for_slug(
+    connection: &Connection,
+    slug: Option<&str>,
+) -> Result<Option<String>, AppError> {
+    match slug {
+        Some(slug) => Ok(scope_repo::find_by_slug(connection, slug)?.map(|scope| scope.id)),
+        None => Ok(None),
+    }
+}
+
+fn reindex(connection: &Connection, id: &str, title: &str, body: &str) -> Result<(), AppError> {
+    connection.execute("DELETE FROM notes_fts WHERE note_id = ?1", [id])?;
+    connection.execute(
+        "INSERT INTO notes_fts (note_id, title, content) VALUES (?1, ?2, ?3)",
+        params![id, title, body],
+    )?;
+    Ok(())
+}
+
+pub fn create_note(
+    connection: &Connection,
+    vault_path: &Path,
+    title: &str,
+    scope_id: Option<&str>,
+    body: Option<&str>,
+) -> Result<NoteSummary, AppError> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(AppError::new("validation", "Note title cannot be empty."));
+    }
+    if title.chars().count() > 200 {
+        return Err(AppError::new(
+            "validation",
+            "Note title must be 200 characters or fewer.",
+        ));
+    }
+
+    let scope = match scope_id {
+        Some(id) => Some(
+            scope_repo::find_by_id(connection, id)?
+                .ok_or_else(|| AppError::new("validation", "The selected scope does not exist."))?,
+        ),
+        None => None,
+    };
+    let folder = scope
+        .as_ref()
+        .map(|scope| scope.slug.as_str())
+        .unwrap_or("Notes");
+    let slug = note_slug(title);
+    let (relative_path, absolute_path) = unique_note_path(vault_path, folder, &slug)?;
+
+    let id = uuid::Uuid::now_v7().to_string();
+    let now = now_utc();
+    let mut body = body.unwrap_or("").trim_end().to_string();
+    if !body.is_empty() {
+        body.push('\n');
+    }
+    let markdown = render_note(
+        &id,
+        title,
+        scope.as_ref().map(|scope| scope.slug.as_str()),
+        &now,
+        &now,
+        false,
+        &body,
+    );
+    atomic_write(&absolute_path, markdown.as_bytes())?;
+
+    let result = (|| -> Result<(), AppError> {
+        connection.execute(
+            "INSERT INTO notes
+                (id, title, scope_id, file_path, state, created_at, updated_at, file_modified_at)
+             VALUES (?1, ?2, ?3, ?4, 'active', ?5, ?5, ?6)",
+            params![
+                id,
+                title,
+                scope_id,
+                relative_path,
+                now,
+                mtime_ms(&absolute_path)
+            ],
+        )?;
+        let indexed = if body.is_empty() { title } else { &body };
+        reindex(connection, &id, title, indexed)?;
+        Ok(())
+    })();
+
+    if let Err(error) = result {
+        let _ = fs::remove_file(&absolute_path);
+        return Err(error);
+    }
+
+    find_by_id(connection, &id)?
+        .ok_or_else(|| AppError::new("not_found", "Note not found after creation."))
+}
+
+pub fn find_by_id(connection: &Connection, id: &str) -> Result<Option<NoteSummary>, AppError> {
+    let mut statement = connection.prepare(&format!("{SELECT_NOTE} WHERE n.id = ?1"))?;
+    Ok(statement.query_row([id], map_note).optional()?)
+}
+
+fn fts_query(query: &str) -> Option<String> {
+    let terms: Vec<String> = query
+        .split_whitespace()
+        .map(|term| {
+            term.chars()
+                .filter(|character| character.is_alphanumeric() || *character == '_')
+                .collect::<String>()
+        })
+        .filter(|term| !term.is_empty())
+        .map(|term| format!("{term}*"))
+        .collect();
+    if terms.is_empty() {
+        None
+    } else {
+        Some(terms.join(" "))
+    }
+}
+
+pub fn list_notes(
+    connection: &Connection,
+    search: Option<&str>,
+    scope_id: Option<&str>,
+    include_archived: bool,
+) -> Result<Vec<NoteSummary>, AppError> {
+    let search = search.and_then(fts_query);
+    if let Some(query) = search {
+        let mut statement = connection.prepare(
+            "SELECT n.id, n.title, n.scope_id, s.name, s.color, s.icon,
+                    n.file_path, n.state, n.created_at, n.updated_at, n.archived_at,
+                    n.file_modified_at, n.pinned, n.last_viewed_at
+             FROM notes_fts f
+             JOIN notes n ON n.id = f.note_id
+             LEFT JOIN scopes s ON s.id = n.scope_id
+             WHERE notes_fts MATCH ?1
+               AND n.state != 'missing'
+               AND (?2 IS NULL OR n.scope_id = ?2)
+               AND (?3 = 1 OR n.state = 'active')
+             ORDER BY rank
+             LIMIT 100",
+        )?;
+        let rows =
+            statement.query_map(params![query, scope_id, include_archived as i64], map_note)?;
+        let mut notes = Vec::new();
+        for row in rows {
+            notes.push(row?);
+        }
+        Ok(notes)
+    } else {
+        let mut statement = connection.prepare(&format!(
+            "{SELECT_NOTE}
+             WHERE n.state != 'missing'
+               AND (?1 IS NULL OR n.scope_id = ?1)
+               AND (?2 = 1 OR n.state = 'active')
+             ORDER BY n.updated_at DESC
+             LIMIT 200"
+        ))?;
+        let rows = statement.query_map(params![scope_id, include_archived as i64], map_note)?;
+        let mut notes = Vec::new();
+        for row in rows {
+            notes.push(row?);
+        }
+        Ok(notes)
+    }
+}
+
+pub fn list_recent(connection: &Connection, limit: i64) -> Result<Vec<NoteSummary>, AppError> {
+    let limit = limit.clamp(1, 100);
+    let mut statement = connection.prepare(&format!(
+        "{SELECT_NOTE} WHERE n.state != 'missing' ORDER BY n.created_at DESC LIMIT ?1"
+    ))?;
+    let rows = statement.query_map([limit], map_note)?;
+    let mut notes = Vec::new();
+    for row in rows {
+        notes.push(row?);
+    }
+    Ok(notes)
+}
+
+pub fn read_note(
+    connection: &Connection,
+    vault_path: &Path,
+    id: &str,
+) -> Result<NoteDetail, AppError> {
+    let note =
+        find_by_id(connection, id)?.ok_or_else(|| AppError::new("not_found", "Note not found."))?;
+    let absolute = vault_path.join(&note.file_path);
+    if !absolute.is_file() {
+        let viewed = now_utc();
+        connection.execute(
+            "UPDATE notes SET state = 'missing', updated_at = ?1, last_viewed_at = ?1
+             WHERE id = ?2",
+            params![viewed, id],
+        )?;
+        let note = find_by_id(connection, id)?.ok_or_else(|| {
+            AppError::new("not_found", "Note not found after missing-file update.")
+        })?;
+        return Ok(NoteDetail {
+            note,
+            body: String::new(),
+            file_modified_at: None,
+            missing: true,
+        });
+    }
+
+    let content = fs::read_to_string(&absolute)
+        .map_err(|error| AppError::io(format!("Cannot read {}", absolute.display()), error))?;
+    let (frontmatter, body) = split_frontmatter(&content);
+    let parsed = parse_frontmatter(frontmatter);
+    if parsed
+        .id
+        .as_deref()
+        .is_some_and(|file_id| file_id != note.id)
+    {
+        return Err(AppError::new(
+            "conflict",
+            "The file's growlog_id does not match this note.",
+        ));
+    }
+
+    let modified = mtime_ms(&absolute);
+    let title = parsed.title.unwrap_or_else(|| note.title.clone());
+    let scope_id = if parsed.scope_set {
+        scope_id_for_slug(connection, parsed.scope_slug.as_deref())?
+    } else {
+        note.scope_id.clone()
+    };
+    let archived = parsed.archived.unwrap_or(note.state == "archived");
+    let state = if archived { "archived" } else { "active" };
+    let archived_at = if archived {
+        note.archived_at.clone().or_else(|| Some(now_utc()))
+    } else {
+        None
+    };
+
+    let changed = modified != note.file_modified_at
+        || title != note.title
+        || scope_id != note.scope_id
+        || state != note.state;
+    if changed {
+        connection.execute(
+            "UPDATE notes
+             SET title = ?1, scope_id = ?2, state = ?3, archived_at = ?4,
+                 file_modified_at = ?5, updated_at = ?6
+             WHERE id = ?7",
+            params![title, scope_id, state, archived_at, modified, now_utc(), id],
+        )?;
+        reindex(connection, id, &title, body)?;
+    }
+
+    let viewed = now_utc();
+    connection.execute(
+        "UPDATE notes SET last_viewed_at = ?1 WHERE id = ?2",
+        params![viewed, id],
+    )?;
+    let note = find_by_id(connection, id)?
+        .ok_or_else(|| AppError::new("not_found", "Note not found after refresh."))?;
+    Ok(NoteDetail {
+        note,
+        body: body.to_string(),
+        file_modified_at: modified,
+        missing: false,
+    })
+}
+
+pub fn save_note(
+    connection: &Connection,
+    vault_path: &Path,
+    id: &str,
+    title: &str,
+    body: &str,
+    expected_modified_at: Option<i64>,
+    force: bool,
+) -> Result<NoteDetail, AppError> {
+    let note =
+        find_by_id(connection, id)?.ok_or_else(|| AppError::new("not_found", "Note not found."))?;
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(AppError::new("validation", "Note title cannot be empty."));
+    }
+    if title.chars().count() > 200 {
+        return Err(AppError::new(
+            "validation",
+            "Note title must be 200 characters or fewer.",
+        ));
+    }
+
+    let absolute = vault_path.join(&note.file_path);
+    if !absolute.is_file() {
+        return Err(AppError::new(
+            "not_found",
+            "The note file is missing. Recreate or remove the note record.",
+        ));
+    }
+    let current_modified = mtime_ms(&absolute);
+    if !force
+        && let Some(expected) = expected_modified_at
+        && current_modified != Some(expected)
+    {
+        return Err(AppError::new(
+            "conflict",
+            "The note changed on disk. Reload it or overwrite deliberately.",
+        ));
+    }
+
+    let scope_slug = scope_slug_for(connection, note.scope_id.as_deref())?;
+    let now = now_utc();
+    let archived = note.state == "archived";
+    let markdown = render_note(
+        id,
+        title,
+        scope_slug.as_deref(),
+        &note.created_at,
+        &now,
+        archived,
+        body,
+    );
+    atomic_write(&absolute, markdown.as_bytes())?;
+    let modified = mtime_ms(&absolute);
+
+    connection.execute(
+        "UPDATE notes SET title = ?1, updated_at = ?2, file_modified_at = ?3 WHERE id = ?4",
+        params![title, now, modified, id],
+    )?;
+    reindex(connection, id, title, body)?;
+
+    let note = find_by_id(connection, id)?
+        .ok_or_else(|| AppError::new("not_found", "Note not found after save."))?;
+    Ok(NoteDetail {
+        note,
+        body: body.to_string(),
+        file_modified_at: modified,
+        missing: false,
+    })
+}
+
+pub fn move_note(
+    connection: &Connection,
+    vault_path: &Path,
+    id: &str,
+    target_scope_id: Option<&str>,
+) -> Result<NoteDetail, AppError> {
+    let note =
+        find_by_id(connection, id)?.ok_or_else(|| AppError::new("not_found", "Note not found."))?;
+    if target_scope_id == note.scope_id.as_deref() {
+        return read_note(connection, vault_path, id);
+    }
+    let target_scope =
+        match target_scope_id {
+            Some(scope_id) => Some(scope_repo::find_by_id(connection, scope_id)?.ok_or_else(
+                || AppError::new("validation", "The destination scope does not exist."),
+            )?),
+            None => None,
+        };
+    let target_folder = target_scope
+        .as_ref()
+        .map(|scope| scope.slug.as_str())
+        .unwrap_or("Notes");
+    let old_absolute = vault_path.join(&note.file_path);
+    if !old_absolute.is_file() {
+        return Err(AppError::new("not_found", "The note file is missing."));
+    }
+
+    let content = fs::read_to_string(&old_absolute)
+        .map_err(|error| AppError::io(format!("Cannot read {}", old_absolute.display()), error))?;
+    let (_, body) = split_frontmatter(&content);
+    let slug = old_absolute
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("note");
+    let (new_relative, new_absolute) = unique_note_path(vault_path, target_folder, slug)?;
+    if new_absolute == old_absolute {
+        return save_note(
+            connection,
+            vault_path,
+            id,
+            &note.title,
+            body,
+            mtime_ms(&old_absolute),
+            true,
+        )
+        .map(|detail| NoteDetail {
+            note: detail.note,
+            body: body.to_string(),
+            file_modified_at: detail.file_modified_at,
+            missing: false,
+        });
+    }
+
+    fs::create_dir_all(new_absolute.parent().unwrap_or(vault_path))
+        .map_err(|error| AppError::io("Cannot create the destination folder", error))?;
+    fs::rename(&old_absolute, &new_absolute).map_err(|error| {
+        AppError::io(
+            format!(
+                "Cannot move {} to {}",
+                old_absolute.display(),
+                new_absolute.display()
+            ),
+            error,
+        )
+    })?;
+
+    let now = now_utc();
+    let scope_slug = target_scope.as_ref().map(|scope| scope.slug.as_str());
+    let markdown = render_note(
+        id,
+        &note.title,
+        scope_slug,
+        &note.created_at,
+        &now,
+        note.state == "archived",
+        body,
+    );
+    if let Err(error) = atomic_write(&new_absolute, markdown.as_bytes()) {
+        let _ = fs::rename(&new_absolute, &old_absolute);
+        return Err(error);
+    }
+
+    let result = connection.execute(
+        "UPDATE notes SET file_path = ?1, scope_id = ?2, updated_at = ?3, file_modified_at = ?4
+         WHERE id = ?5",
+        params![
+            new_relative,
+            target_scope_id,
+            now,
+            mtime_ms(&new_absolute),
+            id
+        ],
+    );
+    if let Err(error) = result {
+        let _ = fs::rename(&new_absolute, &old_absolute);
+        return Err(AppError::from(error));
+    }
+
+    read_note(connection, vault_path, id)
+}
+
+pub fn set_pinned(
+    connection: &Connection,
+    id: &str,
+    pinned: bool,
+) -> Result<NoteSummary, AppError> {
+    let changed = connection.execute(
+        "UPDATE notes SET pinned = ?1 WHERE id = ?2",
+        params![if pinned { 1 } else { 0 }, id],
+    )?;
+    if changed == 0 {
+        return Err(AppError::new("not_found", "Note not found."));
+    }
+    find_by_id(connection, id)?.ok_or_else(|| AppError::new("not_found", "Note not found."))
+}
+
+pub fn archive_note(
+    connection: &Connection,
+    vault_path: &Path,
+    id: &str,
+    archived: bool,
+) -> Result<NoteSummary, AppError> {
+    let note =
+        find_by_id(connection, id)?.ok_or_else(|| AppError::new("not_found", "Note not found."))?;
+    let absolute = vault_path.join(&note.file_path);
+    if absolute.is_file() {
+        let content = fs::read_to_string(&absolute)
+            .map_err(|error| AppError::io(format!("Cannot read {}", absolute.display()), error))?;
+        let (_, body) = split_frontmatter(&content);
+        let scope_slug = scope_slug_for(connection, note.scope_id.as_deref())?;
+        let now = now_utc();
+        let markdown = render_note(
+            id,
+            &note.title,
+            scope_slug.as_deref(),
+            &note.created_at,
+            &now,
+            archived,
+            body,
+        );
+        atomic_write(&absolute, markdown.as_bytes())?;
+    }
+
+    let now = now_utc();
+    connection.execute(
+        "UPDATE notes SET state = ?1, archived_at = ?2, updated_at = ?3, file_modified_at = ?4
+         WHERE id = ?5",
+        params![
+            if archived { "archived" } else { "active" },
+            if archived { Some(now.clone()) } else { None },
+            now,
+            mtime_ms(&absolute),
+            id
+        ],
+    )?;
+    find_by_id(connection, id)?
+        .ok_or_else(|| AppError::new("not_found", "Note not found after archive update."))
+}
+
+pub fn delete_note(
+    connection: &mut Connection,
+    vault_path: &Path,
+    id: &str,
+) -> Result<(), AppError> {
+    let note =
+        find_by_id(connection, id)?.ok_or_else(|| AppError::new("not_found", "Note not found."))?;
+    let source = vault_path.join(&note.file_path);
+    let trash_root = vault_path.join(".trash");
+    fs::create_dir_all(&trash_root)
+        .map_err(|error| AppError::io("Cannot create the vault trash", error))?;
+    let stamp = chrono::Local::now().format("%Y-%m-%dT%H-%M-%S");
+    let trash = trash_root.join(format!("{stamp}-{id}"));
+    fs::create_dir_all(&trash)
+        .map_err(|error| AppError::io("Cannot create a trash folder", error))?;
+
+    if source.is_file() {
+        let target = trash.join(
+            source
+                .file_name()
+                .ok_or_else(|| AppError::new("path", "Note file has no name."))?,
+        );
+        fs::rename(&source, &target).map_err(|error| {
+            AppError::io(format!("Cannot move {} to trash", source.display()), error)
+        })?;
+    }
+
+    let attachments = vault_path.join("Attachments").join(id);
+    if attachments.is_dir() {
+        let target = trash.join("attachments");
+        fs::rename(&attachments, &target).map_err(|error| {
+            AppError::io(format!("Cannot move attachments for {id} to trash"), error)
+        })?;
+    }
+
+    let transaction = connection.transaction()?;
+    transaction.execute("DELETE FROM notes_fts WHERE note_id = ?1", [id])?;
+    transaction.execute("DELETE FROM notes WHERE id = ?1", [id])?;
+    transaction.commit()?;
+    Ok(())
+}
+
+pub fn reconcile_vault(connection: &Connection, vault_path: &Path) -> Result<usize, AppError> {
+    if !vault_path.is_dir() {
+        return Ok(0);
+    }
+    let scope_by_slug: HashMap<String, String> = scope_repo::list(connection)?
+        .into_iter()
+        .map(|scope| (scope.slug, scope.id))
+        .collect();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut changed = 0usize;
+
+    for entry in WalkDir::new(vault_path).into_iter().filter_entry(|entry| {
+        let name = entry.file_name().to_string_lossy();
+        entry.depth() == 0 || (!name.starts_with('.') && name != "Attachments")
+    }) {
+        let Ok(entry) = entry else { continue };
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let path = entry.path();
+        if path.extension().and_then(|value| value.to_str()) != Some("md") {
+            continue;
+        }
+        let Ok(relative) = path.strip_prefix(vault_path) else {
+            continue;
+        };
+        let relative = normalize_relative(relative);
+        seen.insert(relative.clone());
+
+        let content = match fs::read_to_string(path) {
+            Ok(content) => content,
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "could not read vault note");
+                continue;
+            }
+        };
+        if content.len() > 5 * 1024 * 1024 {
+            tracing::warn!(path = %path.display(), "skipping a very large markdown file");
+            continue;
+        }
+        let (frontmatter, body) = split_frontmatter(&content);
+        let parsed = parse_frontmatter(frontmatter);
+        let now = now_utc();
+        let modified = mtime_ms(path);
+        let folder_scope = path
+            .strip_prefix(vault_path)
+            .ok()
+            .and_then(|relative| relative.components().next())
+            .map(|component| component.as_os_str().to_string_lossy().to_string())
+            .filter(|name| name != "Notes")
+            .and_then(|name| scope_by_slug.get(&name).cloned());
+        let scope_id = if parsed.scope_set {
+            scope_id_for_slug(connection, parsed.scope_slug.as_deref())?
+        } else {
+            folder_scope
+        };
+        let title = parsed.title.unwrap_or_else(|| title_from_filename(path));
+        let archived = parsed.archived.unwrap_or(false);
+        let state = if archived { "archived" } else { "active" };
+
+        let existing = if let Some(id) = parsed.id.as_deref() {
+            find_by_id(connection, id)?
+        } else {
+            None
+        };
+
+        if let Some(existing) = existing {
+            let existing_modified: Option<i64> = connection
+                .query_row(
+                    "SELECT file_modified_at FROM notes WHERE id = ?1",
+                    [&existing.id],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .flatten();
+            let archived_at = if archived {
+                existing.archived_at.clone().or_else(|| Some(now.clone()))
+            } else {
+                None
+            };
+            if existing.title != title
+                || existing.scope_id != scope_id
+                || existing.file_path != relative
+                || existing.state != state
+                || existing_modified != modified
+            {
+                connection.execute(
+                    "UPDATE notes
+                     SET title = ?1, scope_id = ?2, file_path = ?3, state = ?4,
+                         archived_at = ?5, file_modified_at = ?6, updated_at = ?7
+                     WHERE id = ?8",
+                    params![
+                        title,
+                        scope_id,
+                        relative,
+                        state,
+                        archived_at,
+                        modified,
+                        now,
+                        existing.id
+                    ],
+                )?;
+                reindex(connection, &existing.id, &title, body)?;
+                changed += 1;
+            }
+        } else {
+            let had_id = parsed.id.is_some();
+            let id = parsed
+                .id
+                .clone()
+                .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
+            if !had_id {
+                let markdown = render_note(
+                    &id,
+                    &title,
+                    scope_slug_for(connection, scope_id.as_deref())?.as_deref(),
+                    &now,
+                    &now,
+                    archived,
+                    body,
+                );
+                atomic_write(path, markdown.as_bytes())?;
+            }
+            connection.execute(
+                "INSERT OR IGNORE INTO notes
+                    (id, title, scope_id, file_path, state, created_at, updated_at, file_modified_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)",
+                params![id, title, scope_id, relative, state, now, modified],
+            )?;
+            reindex(connection, &id, &title, body)?;
+            changed += 1;
+        }
+    }
+
+    let all_notes = {
+        let mut statement = connection.prepare("SELECT id, file_path, state FROM notes")?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        let mut notes = Vec::new();
+        for row in rows {
+            notes.push(row?);
+        }
+        notes
+    };
+    for (id, file_path, state) in all_notes {
+        if !seen.contains(&file_path) && state != "missing" {
+            connection.execute(
+                "UPDATE notes SET state = 'missing', updated_at = ?1 WHERE id = ?2",
+                params![now_utc(), id],
+            )?;
+        }
+    }
+
+    Ok(changed)
+}
+
+fn allowed_attachment_extension(extension: &str) -> bool {
+    matches!(
+        extension,
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "pdf"
+    )
+}
+
+pub fn save_attachment(
+    connection: &Connection,
+    vault_path: &Path,
+    note_id: &str,
+    original_name: &str,
+    mime_type: &str,
+    data_base64: &str,
+) -> Result<Attachment, AppError> {
+    let note = find_by_id(connection, note_id)?
+        .ok_or_else(|| AppError::new("not_found", "Note not found."))?;
+    let bytes = STANDARD
+        .decode(data_base64)
+        .map_err(|_| AppError::new("validation", "Attachment data is not valid base64."))?;
+    if bytes.len() > 20 * 1024 * 1024 {
+        return Err(AppError::new(
+            "validation",
+            "Attachments are limited to 20 MB.",
+        ));
+    }
+    let extension = Path::new(original_name)
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| value.to_ascii_lowercase())
+        .or_else(|| {
+            mime_guess::get_mime_extensions_str(mime_type)
+                .and_then(|extensions| extensions.first().copied())
+                .map(str::to_string)
+        })
+        .unwrap_or_default();
+    if !allowed_attachment_extension(&extension) {
+        return Err(AppError::new(
+            "validation",
+            "Unsupported attachment type. Use PNG, JPEG, GIF, WebP, SVG, or PDF.",
+        ));
+    }
+    if !(mime_type.starts_with("image/") || mime_type == "application/pdf") {
+        return Err(AppError::new(
+            "validation",
+            "Unsupported attachment MIME type.",
+        ));
+    }
+
+    let id = uuid::Uuid::now_v7().to_string();
+    let relative = format!("Attachments/{note_id}/{id}.{extension}");
+    let absolute = vault_path.join(&relative);
+    if let Some(parent) = absolute.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| AppError::io("Cannot create the attachment folder", error))?;
+    }
+    atomic_write(&absolute, &bytes)?;
+    let now = now_utc();
+    connection.execute(
+        "INSERT INTO attachments
+            (id, note_id, file_path, mime_type, original_name, byte_size, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            id,
+            note_id,
+            relative,
+            mime_type,
+            original_name,
+            bytes.len() as i64,
+            now
+        ],
+    )?;
+
+    // Notes live one level deep (scope/Notes); attachments live at the vault
+    // root, so ../Attachments/... works from either location.
+    let markdown = format!("![{original_name}](../{relative})");
+    Ok(Attachment {
+        id,
+        note_id: note.id,
+        file_path: relative,
+        mime_type: mime_type.to_string(),
+        byte_size: bytes.len() as i64,
+        original_name: Some(original_name.to_string()),
+        created_at: now,
+        markdown,
+    })
+}
+
+pub fn read_note_image(
+    connection: &Connection,
+    vault_path: &Path,
+    note_id: &str,
+    source: &str,
+) -> Result<String, AppError> {
+    let note = find_by_id(connection, note_id)?
+        .ok_or_else(|| AppError::new("not_found", "Note not found."))?;
+    if source.starts_with("http://")
+        || source.starts_with("https://")
+        || source.starts_with("data:")
+    {
+        return Err(AppError::new(
+            "validation",
+            "Only local vault images can be rendered.",
+        ));
+    }
+    let note_directory = Path::new(&note.file_path)
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
+    let relative = note_directory.join(source.trim_start_matches("./"));
+    let absolute = vault_path.join(relative);
+    let canonical_vault = vault_path
+        .canonicalize()
+        .map_err(|error| AppError::io("Cannot resolve the vault", error))?;
+    let canonical = absolute
+        .canonicalize()
+        .map_err(|_| AppError::new("not_found", "Image not found."))?;
+    if !canonical.starts_with(&canonical_vault) {
+        return Err(AppError::new("path", "Image path escapes the vault."));
+    }
+    let mime = mime_guess::from_path(&canonical)
+        .first_raw()
+        .unwrap_or("application/octet-stream");
+    if !mime.starts_with("image/") {
+        return Err(AppError::new("validation", "The file is not an image."));
+    }
+    let bytes =
+        fs::read(&canonical).map_err(|error| AppError::io("Cannot read the image", error))?;
+    Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db;
+    use crate::services::scopes::{self as scope_service, ScopeInput};
+
+    fn connection() -> Connection {
+        let mut connection = Connection::open_in_memory().expect("in-memory database");
+        connection
+            .execute_batch("PRAGMA foreign_keys = ON;")
+            .expect("foreign keys");
+        db::migrations()
+            .to_latest(&mut connection)
+            .expect("migrations");
+        connection
+    }
+
+    #[test]
+    fn creates_real_markdown_file_and_indexes_it() {
+        let connection = connection();
+        let vault = tempfile::tempdir().expect("vault");
+        let scope = scope_service::create(
+            &connection,
+            vault.path(),
+            ScopeInput {
+                name: "CP".to_string(),
+                description: None,
+                color: None,
+                icon: None,
+            },
+        )
+        .expect("scope");
+
+        let note = create_note(
+            &connection,
+            vault.path(),
+            "Convex Hull Trick",
+            Some(&scope.id),
+            Some("A DP optimization technique."),
+        )
+        .expect("note");
+        assert_eq!(note.file_path, "cp/convex-hull-trick.md");
+        let absolute = vault.path().join(&note.file_path);
+        assert!(absolute.is_file());
+        let content = fs::read_to_string(&absolute).expect("markdown");
+        assert!(content.contains("growlog_id:"));
+        assert!(content.contains("title: \"Convex Hull Trick\""));
+        assert!(content.contains("A DP optimization technique."));
+
+        let fts: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM notes_fts WHERE notes_fts MATCH 'convex'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("fts");
+        assert_eq!(fts, 1);
+
+        let recent = list_recent(&connection, 5).expect("recent");
+        assert_eq!(recent.len(), 1);
+        assert_eq!(recent[0].scope_name.as_deref(), Some("CP"));
+    }
+
+    #[test]
+    fn creates_unscoped_notes_in_notes_folder() {
+        let connection = connection();
+        let vault = tempfile::tempdir().expect("vault");
+        let note =
+            create_note(&connection, vault.path(), "Python Decorators", None, None).expect("note");
+        assert_eq!(note.file_path, "Notes/python-decorators.md");
+        assert!(vault.path().join("Notes").is_dir());
+    }
+
+    #[test]
+    fn note_file_names_are_unique() {
+        let connection = connection();
+        let vault = tempfile::tempdir().expect("vault");
+        let first = create_note(&connection, vault.path(), "Same", None, None).expect("first");
+        let second = create_note(&connection, vault.path(), "Same", None, None).expect("second");
+        assert_eq!(first.file_path, "Notes/same.md");
+        assert_eq!(second.file_path, "Notes/same-2.md");
+    }
+
+    #[test]
+    fn read_and_save_preserve_frontmatter_and_detect_conflicts() {
+        let connection = connection();
+        let vault = tempfile::tempdir().expect("vault");
+        let note =
+            create_note(&connection, vault.path(), "Title", None, Some("Body")).expect("note");
+        let detail = read_note(&connection, vault.path(), &note.id).expect("read");
+        assert_eq!(detail.body.trim(), "Body");
+
+        let saved = save_note(
+            &connection,
+            vault.path(),
+            &note.id,
+            "Better title",
+            "# Better title\n\nBody",
+            detail.file_modified_at,
+            false,
+        )
+        .expect("save");
+        assert_eq!(saved.note.title, "Better title");
+        let content = fs::read_to_string(vault.path().join(&saved.note.file_path)).expect("file");
+        assert!(content.contains("title: \"Better title\""));
+        assert!(content.contains("Body"));
+
+        let error = save_note(
+            &connection,
+            vault.path(),
+            &note.id,
+            "Again",
+            "body",
+            Some(0),
+            false,
+        )
+        .expect_err("conflict");
+        assert_eq!(error.code, "conflict");
+    }
+
+    #[test]
+    fn external_file_is_detected_and_reconciled() {
+        let connection = connection();
+        let vault = tempfile::tempdir().expect("vault");
+        let note = create_note(&connection, vault.path(), "External", None, None).expect("note");
+        let path = vault.path().join(&note.file_path);
+        fs::write(&path, "# External\n\nChanged outside the app.\n").expect("external write");
+        let detail = read_note(&connection, vault.path(), &note.id).expect("read");
+        assert!(detail.body.contains("Changed outside"));
+
+        let imported_path = vault.path().join("Notes").join("from-obsidian.md");
+        fs::write(&imported_path, "A note created in Obsidian.").expect("new file");
+        let changed = reconcile_vault(&connection, vault.path()).expect("reconcile");
+        assert!(changed >= 1);
+        let notes = list_notes(&connection, None, None, true).expect("notes");
+        assert!(
+            notes
+                .iter()
+                .any(|item| item.file_path == "Notes/from-obsidian.md")
+        );
+        let content = fs::read_to_string(&imported_path).expect("imported");
+        assert!(content.contains("growlog_id:"));
+    }
+
+    #[test]
+    fn archive_delete_and_attachment_round_trip() {
+        let connection = connection();
+        let vault = tempfile::tempdir().expect("vault");
+        let note = create_note(&connection, vault.path(), "Assets", None, None).expect("note");
+        let archived = archive_note(&connection, vault.path(), &note.id, true).expect("archive");
+        assert_eq!(archived.state, "archived");
+
+        let attachment = save_attachment(
+            &connection,
+            vault.path(),
+            &note.id,
+            "image.png",
+            "image/png",
+            "iVBORw0KGgo=",
+        )
+        .expect("attachment");
+        let source = format!("../{}", attachment.file_path);
+        let image = read_note_image(&connection, vault.path(), &note.id, &source)
+            .expect("attachment renders");
+        assert!(image.starts_with("data:image/png;base64,"));
+        let wrong =
+            read_note_image(&connection, vault.path(), &note.id, "../Attachments/hmm").err();
+        // The deliberately wrong path must not render.
+        assert!(wrong.is_some());
+
+        let mut connection = connection;
+        delete_note(&mut connection, vault.path(), &note.id).expect("delete");
+        assert!(find_by_id(&connection, &note.id).expect("find").is_none());
+        let trash = vault.path().join(".trash");
+        assert!(trash.is_dir());
+    }
+}
