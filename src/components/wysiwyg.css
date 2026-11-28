@@ -1,0 +1,344 @@
+.milkdown {
+  --crepe-color-background: transparent;
+  --crepe-color-on-background: var(--growlog-ink);
+  --crepe-color-surface: var(--growlog-surface);
+  --crepe-color-surface-low: var(--growlog-surface-2);
+  --crepe-color-on-surface: var(--growlog-ink);
+  --crepe-color-on-surface-variant: var(--growlog-muted);
+  --crepe-color-outline: var(--growlog-line-strong);
+  --crepe-color-primary: var(--growlog-accent);
+  --crepe-color-secondary: var(--growlog-line);
+  --crepe-color-on-secondary: var(--growlog-ink);
+  --crepe-color-inverse: var(--growlog-ink);
+  --crepe-color-on-inverse: var(--growlog-canvas);
+  --crepe-color-inline-code: var(--growlog-accent-strong);
+  --crepe-color-error: var(--growlog-danger);
+  --crepe-color-hover: var(--growlog-surface-2);
+  --crepe-color-selected: color-mix(
+    in srgb,
+    var(--growlog-accent) 16%,
+    transparent
+  );
+  --crepe-color-inline-area: var(--growlog-surface-2);
+  --crepe-font-title: var(--font-sans);
+  --crepe-font-default: var(--font-sans);
+  --crepe-font-code: var(--font-mono);
+  --crepe-base-font-size: 14px;
+  height: 100%;
+  overflow: visible;
+}
+
+.milkdown .ProseMirror {
+  min-height: 100%;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0 0 160px;
+  outline: none;
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.8;
+  letter-spacing: -0.003em;
+  color: var(--growlog-ink);
+  caret-color: var(--growlog-accent);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* The quick note already provides its own padded column. */
+.quick-note-editor .milkdown .ProseMirror {
+  max-width: none;
+  padding: 4px 0 80px;
+}
+
+/* The vault note page supplies the reading column; the editor is borderless. */
+.vault-note-editor .milkdown .ProseMirror {
+  min-height: clamp(280px, 42vh, 520px);
+  padding: 0;
+}
+
+.quick-note-editor .milkdown .crepe-placeholder::before {
+  left: 0;
+}
+
+@media (max-width: 720px) {
+  .milkdown .ProseMirror {
+    padding: 0 0 96px;
+  }
+}
+
+.milkdown .ProseMirror > *:first-child {
+  margin-top: 0;
+}
+
+/* Crepe inserts a zero-height widget before the first real block, so the
+   first-child rule above does not catch that block's top margin. */
+.milkdown .ProseMirror > .ProseMirror-widget:first-child + * {
+  margin-top: 0;
+}
+
+.milkdown .ProseMirror > *:last-child {
+  margin-bottom: 0;
+}
+
+/* Headings */
+.milkdown .ProseMirror h1,
+.milkdown .ProseMirror h2,
+.milkdown .ProseMirror h3,
+.milkdown .ProseMirror h4,
+.milkdown .ProseMirror h5,
+.milkdown .ProseMirror h6 {
+  font-family: var(--font-sans);
+  color: var(--growlog-ink);
+  font-weight: 650;
+  letter-spacing: -0.028em;
+  padding: 0;
+}
+
+.milkdown .ProseMirror h1 {
+  font-size: 2rem;
+  line-height: 1.25;
+  margin: 1.5em 0 0.55em;
+}
+
+.milkdown .ProseMirror h2 {
+  font-size: 1.5rem;
+  line-height: 1.3;
+  margin: 1.4em 0 0.5em;
+}
+
+.milkdown .ProseMirror h3 {
+  font-size: 1.2rem;
+  line-height: 1.4;
+  margin: 1.2em 0 0.4em;
+}
+
+.milkdown .ProseMirror h4 {
+  font-size: 1.02rem;
+  line-height: 1.5;
+  margin: 1.1em 0 0.35em;
+}
+
+.milkdown .ProseMirror h5,
+.milkdown .ProseMirror h6 {
+  font-size: 0.92rem;
+  line-height: 1.5;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--growlog-muted);
+  margin: 1.1em 0 0.35em;
+}
+
+/* Body copy */
+.milkdown .ProseMirror p {
+  padding: 0;
+  margin: 0 0 0.9em;
+  line-height: 1.8;
+}
+
+.milkdown .ProseMirror strong {
+  font-weight: 650;
+}
+
+.milkdown .ProseMirror em {
+  font-style: italic;
+}
+
+.milkdown .ProseMirror del {
+  color: var(--growlog-muted);
+}
+
+.milkdown .ProseMirror a {
+  color: var(--growlog-accent-strong);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--growlog-accent) 40%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  transition: color 120ms ease;
+}
+
+.milkdown .ProseMirror a:hover {
+  color: var(--growlog-accent);
+}
+
+/* Inline code and code blocks */
+.milkdown .ProseMirror code {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  display: inline;
+  padding: 0.12em 0.38em;
+  border: 1px solid color-mix(in srgb, var(--growlog-accent) 12%, transparent);
+  border-radius: 5px;
+  background: var(--growlog-accent-soft);
+  color: var(--growlog-accent-strong);
+}
+
+.milkdown .ProseMirror pre {
+  background: var(--growlog-surface-2);
+  border: 1px solid var(--growlog-line);
+  border-radius: 12px;
+  padding: 16px 18px;
+  margin: 0 0 1em;
+  overflow-x: auto;
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.milkdown .ProseMirror pre code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--growlog-ink);
+  font-size: inherit;
+}
+
+/* Quotes and dividers */
+.milkdown .ProseMirror blockquote {
+  position: relative;
+  border-left: 3px solid color-mix(in srgb, var(--growlog-accent) 55%, transparent);
+  border-radius: 0 10px 10px 0;
+  background: color-mix(in srgb, var(--growlog-accent) 5%, transparent);
+  color: var(--growlog-muted);
+  margin: 1em 0;
+  padding: 10px 16px;
+  font-style: italic;
+}
+
+.milkdown .ProseMirror blockquote::before {
+  display: none;
+}
+
+.milkdown .ProseMirror hr {
+  height: 1px;
+  padding: 0;
+  margin: 2em 0;
+  border: 0;
+  background: var(--growlog-line);
+}
+
+/* Lists */
+.milkdown .ProseMirror ul,
+.milkdown .ProseMirror ol {
+  margin: 0 0 0.9em;
+  padding-left: 1.5em;
+}
+
+.milkdown .ProseMirror li {
+  line-height: 1.75;
+}
+
+.milkdown .ProseMirror li::marker {
+  color: var(--growlog-accent);
+}
+
+.milkdown .milkdown-list-item-block li .label-wrapper {
+  color: var(--growlog-faint);
+}
+
+.milkdown .milkdown-list-item-block li .label-wrapper svg {
+  fill: var(--growlog-faint);
+}
+
+/* Tables */
+.milkdown .ProseMirror table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0 0 1.2em;
+  font-size: 0.92em;
+  overflow: hidden;
+}
+
+.milkdown .ProseMirror th,
+.milkdown .ProseMirror td {
+  border: 1px solid var(--growlog-line);
+  padding: 9px 12px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.milkdown .ProseMirror th {
+  background: var(--growlog-surface-2);
+  font-weight: 600;
+}
+
+.milkdown .ProseMirror tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--growlog-surface-2) 35%, transparent);
+}
+
+/* Images */
+.milkdown .ProseMirror img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 1.2em auto;
+  border: 1px solid var(--growlog-line);
+  border-radius: 12px;
+  box-shadow: 0 16px 40px -30px rgba(0, 0, 0, 0.55);
+}
+
+/* Placeholder */
+.milkdown .crepe-placeholder::before {
+  color: var(--growlog-faint);
+  font-size: 1em;
+  font-style: italic;
+  font-weight: 450;
+  letter-spacing: -0.01em;
+  opacity: 0.9;
+}
+
+/* Selection */
+.milkdown .ProseMirror ::selection {
+  background: color-mix(in srgb, var(--growlog-accent) 24%, transparent);
+}
+
+.milkdown .ProseMirror:focus-visible {
+  outline: none;
+}
+
+.milkdown .milkdown-slash-menu {
+  z-index: 40;
+}
+
+.milkdown .milkdown-block-handle {
+  z-index: 40;
+}
+
+/* Floating selection toolbar: keep icons legible against both themes. */
+.milkdown .milkdown-toolbar {
+  background: var(--growlog-surface-2);
+  border: 1px solid var(--growlog-line);
+  border-radius: 10px;
+  box-shadow: 0 14px 36px -16px rgba(0, 0, 0, 0.55);
+}
+
+.milkdown .milkdown-toolbar .divider {
+  background: var(--growlog-line);
+}
+
+.milkdown .milkdown-toolbar .toolbar-item {
+  border-radius: 6px;
+}
+
+.milkdown .milkdown-toolbar .toolbar-item svg {
+  color: var(--growlog-muted);
+  fill: var(--growlog-muted);
+}
+
+.milkdown .milkdown-toolbar .toolbar-item:hover {
+  background: color-mix(in srgb, var(--growlog-accent) 10%, transparent);
+}
+
+.milkdown .milkdown-toolbar .toolbar-item.active {
+  background: var(--growlog-accent-soft);
+}
+
+.milkdown .milkdown-toolbar .toolbar-item.active svg {
+  color: var(--growlog-accent-strong);
+  fill: var(--growlog-accent-strong);
+}
+
+.wysiwyg-readonly .milkdown-block-handle,
+.wysiwyg-readonly .milkdown-toolbar,
+.wysiwyg-readonly .crepe-placeholder::before {
+  display: none;
+}

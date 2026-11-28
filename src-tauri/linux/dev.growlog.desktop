@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Growlog
+Comment=Local-first daily tasks, streaks, and a Markdown vault
+Exec=growlog
+Icon=growlog
+Terminal=false
+Categories=Utility;Office;
+NoDisplay=true
+StartupWMClass=Growlog
+X-Growlog-Portal-Alias=true
