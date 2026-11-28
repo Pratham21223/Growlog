@@ -1,0 +1,384 @@
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
+import { listen } from "@tauri-apps/api/event";
+import {
+  CalendarDays,
+  Boxes,
+  ChevronLeft,
+  Grid3X3,
+  Leaf,
+  Moon,
+  NotebookPen,
+  Search,
+  Settings,
+  Sun,
+} from "lucide-react";
+import { refreshSchedule } from "@/lib/api";
+import { navigate, useHashRoute, type PageKey } from "@/lib/router";
+import { ThemeProvider, useTheme } from "@/lib/theme";
+import { ToastProvider, useToast } from "@/lib/toast";
+import { todayISO } from "@/lib/dates";
+import { cn } from "@/lib/utils";
+import { TodayPage } from "@/pages/TodayPage";
+import { CalendarPage } from "@/pages/CalendarPage";
+import { ActivityPage } from "@/pages/ActivityPage";
+import { RecurringPage } from "@/pages/RecurringPage";
+import { ScopesPage } from "@/pages/ScopesPage";
+import { Spinner } from "@/components/ui";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { SearchPalette } from "@/components/SearchPalette";
+import { NamePrompt } from "@/components/NamePrompt";
+import { WindowBar } from "@/components/WindowBar";
+
+const VaultPage = lazy(() =>
+  import("@/pages/VaultPage").then((module) => ({ default: module.VaultPage })),
+);
+import { SettingsPage } from "@/pages/SettingsPage";
+
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      retry: 1,
+      staleTime: 15_000,
+      refetchOnWindowFocus: false,
+    },
+  },
+});
+
+const NAME_KEY = "growlog-user-name";
+const SIDEBAR_KEY = "growlog-sidebar-open";
+
+const NAV_ITEMS: {
+  key: PageKey;
+  label: string;
+  icon: typeof CalendarDays;
+}[] = [
+  { key: "today", label: "Today", icon: Leaf },
+  { key: "calendar", label: "Calendar", icon: CalendarDays },
+  { key: "activity", label: "Activity", icon: Grid3X3 },
+  { key: "vault", label: "Knowledge Vault", icon: NotebookPen },
+  { key: "scopes", label: "Scopes", icon: Boxes },
+  { key: "settings", label: "Settings", icon: Settings },
+];
+
+function Sidebar({
+  page,
+  onSearch,
+  name,
+}: {
+  page: PageKey;
+  onSearch: () => void;
+  name: string;
+}) {
+  const { theme, setTheme } = useTheme();
+
+  return (
+    <aside className="flex h-full w-[248px] shrink-0 flex-col border-r border-line bg-surface/70 px-3 py-4 backdrop-blur">
+      <button
+        type="button"
+        onClick={() => navigate("today")}
+        className="flex items-center gap-2.5 rounded-xl px-2 py-1 text-left"
+      >
+        <img
+          src="/growlog-icon.png"
+          alt=""
+          className="h-9 w-9 rounded-xl shadow-sm"
+        />
+        <div className="min-w-0">
+          <div className="text-[15px] font-semibold tracking-tight text-ink">
+            Growlog
+          </div>
+          <div className="text-[10px] font-medium uppercase tracking-[0.16em] text-faint">
+            {name ? `${name}'s OS` : "Personal OS"}
+          </div>
+        </div>
+      </button>
+
+      <button
+        type="button"
+        onClick={onSearch}
+        className="mt-5 flex w-full items-center justify-between rounded-xl border border-line bg-canvas px-3 py-2 text-left text-xs font-medium text-muted transition hover:border-line-strong hover:text-ink"
+      >
+        <span className="flex items-center gap-2">
+          <Search className="h-3.5 w-3.5" />
+          Search
+        </span>
+        <span className="rounded-md bg-surface-2 px-1.5 py-0.5 font-mono text-[9px] text-faint">
+          Ctrl K
+        </span>
+      </button>
+
+      <nav className="mt-4 flex flex-1 flex-col gap-1" aria-label="Main">
+        {NAV_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const isActive = page === item.key;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => navigate(item.key)}
+              aria-current={isActive ? "page" : undefined}
+              className={cn(
+                "group flex items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] font-medium transition",
+                isActive
+                  ? "bg-accent-soft text-accent-strong"
+                  : "text-muted hover:bg-surface-2 hover:text-ink",
+              )}
+            >
+              <Icon
+                className={cn(
+                  "h-4 w-4 shrink-0",
+                  isActive ? "text-accent" : "text-faint group-hover:text-muted",
+                )}
+                strokeWidth={1.9}
+              />
+              <span className="flex-1 truncate">{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      <div className="mt-4 border-t border-line pt-3">
+        <div className="flex items-center justify-between px-1 pb-2">
+          <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-faint">
+            Theme
+          </span>
+          <span className="text-[10px] text-faint">
+            {theme === "dark" ? "Dark" : "Light"}
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-1 rounded-xl border border-line bg-canvas p-1">
+          {(
+            [
+              { value: "light", icon: Sun, label: "Light" },
+              { value: "dark", icon: Moon, label: "Dark" },
+            ] as const
+          ).map(({ value, icon: Icon, label }) => (
+            <button
+              key={value}
+              type="button"
+              aria-label={`${label} theme`}
+              aria-pressed={theme === value}
+              onClick={() => setTheme(value)}
+              className={cn(
+                "flex h-7 items-center justify-center gap-1.5 rounded-lg text-[11px] font-medium transition",
+                theme === value
+                  ? "bg-surface text-ink shadow-sm ring-1 ring-line"
+                  : "text-muted hover:text-ink",
+              )}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+    </aside>
+  );
+}
+
+function Page({
+  page,
+  name,
+  onNameChange,
+}: {
+  page: PageKey;
+  name: string;
+  onNameChange: (name: string) => void;
+}) {
+  switch (page) {
+    case "today":
+      return <TodayPage name={name} />;
+    case "calendar":
+      return <CalendarPage />;
+    case "activity":
+      return <ActivityPage />;
+    case "recurring":
+      return <RecurringPage />;
+    case "vault":
+      return (
+        <Suspense
+          fallback={
+            <div className="mx-auto w-full max-w-[900px] px-6 py-8">
+              <Spinner label="Opening vault…" />
+            </div>
+          }
+        >
+          <VaultPage />
+        </Suspense>
+      );
+    case "scopes":
+      return <ScopesPage />;
+    case "settings":
+      return <SettingsPage name={name} onNameChange={onNameChange} />;
+    default:
+      return <TodayPage name={name} />;
+  }
+}
+
+function Shell() {
+  const { page } = useHashRoute();
+  const queryClient = useQueryClient();
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [name, setName] = useState(
+    () => localStorage.getItem(NAME_KEY)?.trim() ?? "",
+  );
+  const [sidebarOpen, setSidebarOpen] = useState(
+    () => localStorage.getItem(SIDEBAR_KEY) !== "0",
+  );
+  const closeSearch = useCallback(() => setSearchOpen(false), []);
+  const { pushToast } = useToast();
+  const tipShown = useRef(false);
+  const saveName = useCallback((value: string) => {
+    const trimmed = value.trim();
+    localStorage.setItem(NAME_KEY, trimmed);
+    setName(trimmed);
+  }, []);
+  const toggleSidebar = useCallback(() => {
+    setSidebarOpen((open) => {
+      localStorage.setItem(SIDEBAR_KEY, open ? "0" : "1");
+      return !open;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!name || tipShown.current) return;
+    tipShown.current = true;
+    const openKey = navigator.userAgent.includes("Mac")
+      ? "Cmd+Alt+G"
+      : "Ctrl+Alt+G";
+    const noteKey = navigator.userAgent.includes("Mac")
+      ? "Cmd+Alt+N"
+      : "Ctrl+Alt+N";
+    const timer = window.setTimeout(() => {
+      pushToast(
+        `Tip: ${openKey} opens Growlog · ${noteKey} starts a quick note.`,
+        "info",
+      );
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [name, pushToast]);
+
+  useEffect(() => {
+    if (!name) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const key = event.key.toLowerCase();
+      if (key === "k") {
+        event.preventDefault();
+        setSearchOpen((open) => !open);
+        return;
+      }
+      if (key === "b") {
+        const target = event.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase();
+        if (
+          tag === "input" ||
+          tag === "textarea" ||
+          target?.isContentEditable
+        ) {
+          return;
+        }
+        event.preventDefault();
+        toggleSidebar();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [name, toggleSidebar]);
+
+  useEffect(() => {
+    let lastDate = todayISO();
+    const refresh = () => {
+      void refreshSchedule()
+        .then(() => {
+          for (const key of ["today", "calendar", "activity", "recurrence"]) {
+            void queryClient.invalidateQueries({ queryKey: [key] });
+          }
+        })
+        .catch(() => {
+          // The app still works if a schedule refresh fails; the next focus or
+          // midnight tick retries.
+        });
+    };
+    refresh();
+    const onFocus = () => refresh();
+    window.addEventListener("focus", onFocus);
+    const timer = window.setInterval(() => {
+      const now = todayISO();
+      if (now !== lastDate) {
+        lastDate = now;
+        refresh();
+      }
+    }, 30_000);
+    const captureListener = listen("capture:saved", () => {
+      for (const key of ["today", "scopes", "calendar", "activity", "notes"]) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
+    });
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      window.clearInterval(timer);
+      void captureListener.then((dispose) => dispose());
+    };
+  }, [queryClient]);
+
+  return (
+    <div className="window-shell flex h-full min-h-0 flex-col bg-transparent p-1.5">
+      <div className="window-frame flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-line/70 bg-canvas shadow-[0_24px_80px_-24px_rgba(0,0,0,0.6)]">
+        <WindowBar
+          sidebarOpen={sidebarOpen}
+          onToggleSidebar={toggleSidebar}
+        />
+        <div className="relative flex min-h-0 flex-1">
+          <div
+            inert={!sidebarOpen}
+            aria-hidden={!sidebarOpen}
+            className={cn(
+              "min-h-0 shrink-0 overflow-hidden transition-[width] duration-200 ease-out",
+              sidebarOpen ? "w-[248px]" : "w-0",
+            )}
+          >
+            <Sidebar
+              page={page}
+              onSearch={() => setSearchOpen(true)}
+              name={name}
+            />
+          </div>
+          {sidebarOpen ? (
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              aria-label="Close sidebar"
+              title="Close sidebar"
+              className="group absolute left-[248px] top-1/2 z-20 flex h-24 w-4 -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center"
+            >
+              <span className="flex h-10 w-4 items-center justify-center rounded-full border border-line bg-surface text-faint opacity-0 shadow-sm transition group-hover:opacity-100 group-focus-visible:opacity-100">
+                <ChevronLeft className="h-3 w-3" />
+              </span>
+            </button>
+          ) : null}
+          <main className="min-w-0 flex-1 overflow-y-auto">
+            <Page page={page} name={name} onNameChange={saveName} />
+          </main>
+        </div>
+      </div>
+      <SearchPalette open={searchOpen} onClose={closeSearch} />
+      <NamePrompt open={!name} onSave={saveName} />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <ToastProvider>
+            <Shell />
+          </ToastProvider>
+        </ThemeProvider>
+      </QueryClientProvider>
+    </ErrorBoundary>
+  );
+}
