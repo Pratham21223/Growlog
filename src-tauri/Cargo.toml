@@ -1,0 +1,48 @@
+[package]
+name = "growlog"
+version = "0.1.0"
+description = "Local-first daily tasks, activity streaks, and a Markdown knowledge vault"
+authors = ["Prath"]
+edition = "2024"
+
+[lib]
+name = "growlog_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["macos-private-api", "tray-icon"] }
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-global-shortcut = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.43", features = ["bundled", "backup"] }
+rusqlite_migration = "2.9"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v7"] }
+base64 = "0.22"
+mime_guess = "2"
+walkdir = "2"
+zip = "9.9"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+futures-util = "0.3"
+ashpd = { version = "0.14.3", features = ["global_shortcuts"] }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.55"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

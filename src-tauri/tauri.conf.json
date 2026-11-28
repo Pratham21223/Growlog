@@ -1,0 +1,81 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Growlog",
+  "version": "0.1.0",
+  "identifier": "dev.growlog",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "macOSPrivateApi": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Growlog",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 1000,
+        "minHeight": 680,
+        "center": true,
+        "resizable": true,
+        "fullscreen": false,
+        "decorations": false,
+        "transparent": true,
+        "visible": true,
+        "url": "index.html",
+        "focus":false
+      },
+      {
+        "label": "capture",
+        "title": "Quick note — Growlog",
+        "url": "capture.html",
+        "width": 550,
+          "height": 720,
+          "minWidth": 550,
+          "minHeight": 720,
+        "resizable": true,
+        "decorations": false,
+        "alwaysOnTop": false,
+        "skipTaskbar": true,
+        "center": true,
+        "visible": false,
+        "focus": false,
+        "shadow": true,
+        "transparent": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+      "devCsp": "default-src 'self'; script-src 'self' 'unsafe-eval' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost ws://localhost:1420 http://localhost:1420; object-src 'none'; base-uri 'self'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "appimage"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "category": "Productivity",
+    "shortDescription": "Local-first daily tasks, streaks, and a Markdown vault",
+    "longDescription": "Growlog combines a calendar-based task manager, a GitHub-style activity heatmap, recurring tasks with carry-forward, global quick capture, and a plain-Markdown knowledge vault. All data stays on your machine.",
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/share/applications/dev.growlog.desktop": "linux/dev.growlog.desktop"
+        }
+      },
+      "appimage": {
+        "files": {
+          "/usr/share/applications/dev.growlog.desktop": "linux/dev.growlog.desktop"
+        }
+      }
+    }
+  }
+}
