@@ -12,6 +12,7 @@ const SETTING_KEYS: &[&str] = &[
     "theme",
     "week_starts_on",
     "quick_capture_shortcut",
+    "search_shortcut",
     "quick_capture_draft",
 ];
 

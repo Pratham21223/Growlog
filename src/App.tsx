@@ -28,6 +28,13 @@ import { ThemeProvider, useTheme } from "@/lib/theme";
 import { ToastProvider, useToast } from "@/lib/toast";
 import { todayISO } from "@/lib/dates";
 import { isCurrentWindow, listenForTaskChanges, notifyTasksChanged } from "@/lib/sync";
+import {
+  formatShortcut,
+  getSearchShortcut,
+  isShortcutRecording,
+  listenSearchShortcut,
+  shortcutMatches,
+} from "@/lib/searchShortcut";
 import { cn } from "@/lib/utils";
 import { TodayPage } from "@/pages/TodayPage";
 import { Spinner } from "@/components/ui";
@@ -97,11 +104,13 @@ function Sidebar({
   page,
   onSearch,
   name,
+  searchShortcut,
   onNavigate,
 }: {
   page: PageKey;
   onSearch: () => void;
   name: string;
+  searchShortcut: string;
   onNavigate?: () => void;
 }) {
   const { theme, preference, setPreference } = useTheme();
@@ -144,7 +153,7 @@ function Sidebar({
           Search
         </span>
         <span className="rounded-md bg-surface-2 px-1.5 py-0.5 font-mono text-[9px] text-faint">
-          Ctrl K
+          {formatShortcut(searchShortcut)}
         </span>
       </button>
 
@@ -268,6 +277,7 @@ function Shell() {
   const { page } = useHashRoute();
   const queryClient = useQueryClient();
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchShortcut, setSearchShortcut] = useState(getSearchShortcut);
   const [name, setName] = useState(
     () => localStorage.getItem(NAME_KEY)?.trim() ?? "",
   );
@@ -338,13 +348,14 @@ function Shell() {
   useEffect(() => {
     if (!name) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey)) return;
-      const key = event.key.toLowerCase();
-      if (key === "k") {
+      if (isShortcutRecording()) return;
+      if (shortcutMatches(event, searchShortcut)) {
         event.preventDefault();
         setSearchOpen((open) => !open);
         return;
       }
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const key = event.key.toLowerCase();
       if (key === "b") {
         const target = event.target as HTMLElement | null;
         const tag = target?.tagName?.toLowerCase();
@@ -361,7 +372,22 @@ function Shell() {
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [name, toggleSidebar]);
+  }, [name, searchShortcut, toggleSidebar]);
+
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void listenSearchShortcut((value) => setSearchShortcut(value))
+      .then((dispose) => {
+        if (active) unlisten = dispose;
+        else dispose();
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
 
   useEffect(() => {
     let lastDate = todayISO();
@@ -493,6 +519,7 @@ function Shell() {
               page={page}
               onSearch={() => setSearchOpen(true)}
               name={name}
+              searchShortcut={searchShortcut}
               onNavigate={() => {
                 if (isMobile) setSidebarOpen(false);
               }}

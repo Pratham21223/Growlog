@@ -46,9 +46,15 @@ import {
 } from "@/lib/appearance";
 import { useToast } from "@/lib/toast";
 import { navigate } from "@/lib/router";
+import {
+  formatShortcut,
+  getSearchShortcut,
+  saveSearchShortcut,
+} from "@/lib/searchShortcut";
 import { errorMessage } from "@/lib/utils";
 import { Button, Dialog, Field, Input, Spinner } from "@/components/ui";
 import { SyncIndicator } from "@/components/SyncIndicator";
+import { ShortcutRecorder } from "@/components/ShortcutRecorder";
 import { cn } from "@/lib/utils";
 
 const THEME_OPTIONS: {
@@ -89,6 +95,7 @@ export function SettingsPage({
   const [nameDraft, setNameDraft] = useState(name);
   const [fontScale, setFontScale] = useState(storedFontScale);
   const [vaultPath, setVaultPathValue] = useState("");
+  const [searchShortcut, setSearchShortcutState] = useState(getSearchShortcut);
   const [confirmVault, setConfirmVault] = useState(false);
   const [pairingPin, setPairingPin] = useState("");
   const [restoreTarget, setRestoreTarget] = useState<BackupInfo | null>(null);
@@ -218,6 +225,15 @@ export function SettingsPage({
     onError: (cause) => pushToast(errorMessage(cause), "error"),
   });
 
+  const changeSearchShortcut = (shortcut: string) => {
+    setSearchShortcutState(shortcut);
+    void saveSearchShortcut(shortcut)
+      .then((saved) =>
+        pushToast(`Search shortcut set to ${formatShortcut(saved)}.`, "success"),
+      )
+      .catch((cause) => pushToast(errorMessage(cause), "error"));
+  };
+
   useEffect(() => {
     if (settingsQuery.data) setVaultPathValue(settingsQuery.data.vaultPath);
   }, [settingsQuery.data]);
@@ -297,6 +313,29 @@ export function SettingsPage({
           </Button>
         </form>
       </section>
+
+      {!isMobile ? (
+        <section className="overflow-hidden rounded-2xl border border-line bg-surface">
+          <div className="px-5 py-4">
+            <h2 className="text-sm font-semibold text-ink">Spotlight search</h2>
+            <p className="mt-1 text-xs leading-5 text-muted">
+              Search notes, tasks, and pages from anywhere in Growlog.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3">
+            <div>
+              <div className="text-xs font-medium text-ink">Search shortcut</div>
+              <p className="mt-0.5 text-[10px] text-faint">
+                Click the shortcut, then press a new combination.
+              </p>
+            </div>
+            <ShortcutRecorder
+              value={searchShortcut}
+              onChange={changeSearchShortcut}
+            />
+          </div>
+        </section>
+      ) : null}
 
       <section className="overflow-hidden rounded-2xl border border-line bg-surface">
         <div className="flex flex-wrap items-start justify-between gap-3 px-5 py-4">
