@@ -314,186 +314,6 @@ export function SettingsPage({
         </form>
       </section>
 
-      {!isMobile ? (
-        <section className="overflow-hidden rounded-2xl border border-line bg-surface">
-          <div className="px-5 py-4">
-            <h2 className="text-sm font-semibold text-ink">Spotlight search</h2>
-            <p className="mt-1 text-xs leading-5 text-muted">
-              Search notes, tasks, and pages from anywhere in Growlog.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3">
-            <div>
-              <div className="text-xs font-medium text-ink">Search shortcut</div>
-              <p className="mt-0.5 text-[10px] text-faint">
-                Click the shortcut, then press a new combination.
-              </p>
-            </div>
-            <ShortcutRecorder
-              value={searchShortcut}
-              onChange={changeSearchShortcut}
-            />
-          </div>
-        </section>
-      ) : null}
-
-      <section className="overflow-hidden rounded-2xl border border-line bg-surface">
-        <div className="flex flex-wrap items-start justify-between gap-3 px-5 py-4">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h2 className="text-sm font-semibold text-ink">LAN synchronization</h2>
-              <SyncIndicator showWhenSynced />
-            </div>
-          </div>
-          <Button
-            variant={syncQuery.data?.enabled ? "secondary" : "primary"}
-            size="sm"
-            loading={lanSyncMutation.isPending}
-            onClick={() => lanSyncMutation.mutate(!syncQuery.data?.enabled)}
-          >
-            {syncQuery.data?.enabled ? (
-              <>
-                <WifiOff className="h-3.5 w-3.5" />
-                Turn off
-              </>
-            ) : (
-              <>
-                <Wifi className="h-3.5 w-3.5" />
-                Turn on
-              </>
-            )}
-          </Button>
-        </div>
-
-        {syncQuery.data ? (
-          <div className="border-t border-line px-5 py-3">
-            <p className="text-xs leading-5 text-muted">
-              {syncQuery.data.message}
-            </p>
-            <p className="mt-1 text-[10px] text-faint">
-              {syncQuery.data.lastSyncedAt
-                ? `Last synchronized ${formatBackupDate(syncQuery.data.lastSyncedAt)}`
-                : "Not synchronized yet"}
-            </p>
-          </div>
-        ) : null}
-
-        {!isMobile && pairingQuery.data ? (
-          <div className="border-t border-line px-5 py-3">
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-xs font-medium text-ink">Pairing key</span>
-              <Button
-                variant="ghost"
-                size="sm"
-                loading={pairingToggleMutation.isPending}
-                onClick={() =>
-                  pairingToggleMutation.mutate(!pairingQuery.data?.required)
-                }
-              >
-                {pairingQuery.data.required ? "Disable" : "Require"}
-              </Button>
-            </div>
-            {pairingQuery.data.required ? (
-              <div className="mt-2 flex items-center gap-2">
-                <span className="font-mono text-lg font-semibold tracking-[0.3em] text-ink">
-                  {pairingQuery.data.pin ?? "----"}
-                </span>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  loading={regenerateKeyMutation.isPending}
-                  onClick={() => regenerateKeyMutation.mutate()}
-                >
-                  New key
-                </Button>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-
-        {isMobile ? (
-          <div className="border-t border-line px-5 py-3">
-            <div className="flex items-center gap-2">
-              <Input
-                value={pairingPin}
-                onChange={(event) =>
-                  setPairingPin(event.target.value.replace(/\D/g, "").slice(0, 4))
-                }
-                inputMode="numeric"
-                maxLength={4}
-                placeholder="4-digit key"
-                aria-label="Pairing key"
-                className="h-9 w-32 text-center font-mono tracking-[0.3em]"
-              />
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={pairingPin.length !== 4}
-                loading={pairMutation.isPending}
-                onClick={() => pairMutation.mutate()}
-              >
-                Pair
-              </Button>
-            </div>
-            {pairingQuery.data && pairingQuery.data.pairedDevices > 0 ? (
-              <p className="mt-1.5 text-[10px] text-faint">Paired</p>
-            ) : null}
-          </div>
-        ) : null}
-
-        {conflictsQuery.data && conflictsQuery.data.length > 0 ? (
-          <div className="border-t border-line">
-            <div className="flex items-center justify-between gap-2 px-5 py-3">
-              <div>
-                <div className="text-xs font-medium text-ink">
-                  Concurrent edits preserved
-                </div>
-                <p className="mt-0.5 text-[10px] leading-4 text-faint">
-                  Note conflicts are kept as separate Markdown copies. Other
-                  records keep the newest version while the other edit stays in
-                  this journal.
-                </p>
-              </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                loading={clearConflictsMutation.isPending}
-                onClick={() => clearConflictsMutation.mutate()}
-              >
-                Clear
-              </Button>
-            </div>
-            {conflictsQuery.data.map((conflict) => (
-              <div
-                key={conflict.id}
-                className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-5 py-2.5 text-[11px]"
-              >
-                <span className="font-medium capitalize text-ink">
-                  {conflict.entityType}
-                </span>
-                <span className="font-mono text-[10px] text-faint">
-                  revisions {conflict.localRevision} / {conflict.remoteRevision}
-                </span>
-                <span className="text-[10px] text-faint">
-                  {formatBackupDate(conflict.createdAt)}
-                </span>
-              </div>
-            ))}
-          </div>
-        ) : null}
-
-        <div className="flex justify-end border-t border-line bg-surface-2/30 px-5 py-2.5">
-          <Button
-            variant="ghost"
-            size="sm"
-            loading={syncNowMutation.isPending}
-            onClick={() => syncNowMutation.mutate()}
-          >
-            Sync now
-          </Button>
-        </div>
-      </section>
-
       {settingsQuery.isLoading ? (
         <div className="rounded-2xl border border-line bg-surface px-5 py-8">
           <Spinner label="Loading settings…" />
@@ -563,6 +383,188 @@ export function SettingsPage({
               </div>
             </div>
           </section>
+
+          <section className="overflow-hidden rounded-2xl border border-line bg-surface">
+            <div className="flex flex-wrap items-start justify-between gap-3 px-5 py-4">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-sm font-semibold text-ink">LAN synchronization</h2>
+                  <SyncIndicator showWhenSynced />
+                </div>
+              </div>
+              <Button
+                variant={syncQuery.data?.enabled ? "secondary" : "primary"}
+                size="sm"
+                loading={lanSyncMutation.isPending}
+                onClick={() => lanSyncMutation.mutate(!syncQuery.data?.enabled)}
+              >
+                {syncQuery.data?.enabled ? (
+                  <>
+                    <WifiOff className="h-3.5 w-3.5" />
+                    Turn off
+                  </>
+                ) : (
+                  <>
+                    <Wifi className="h-3.5 w-3.5" />
+                    Turn on
+                  </>
+                )}
+              </Button>
+            </div>
+
+            {syncQuery.data ? (
+              <div className="border-t border-line px-5 py-3">
+                <p className="text-xs leading-5 text-muted">
+                  {syncQuery.data.message}
+                </p>
+                <p className="mt-1 text-[10px] text-faint">
+                  {syncQuery.data.lastSyncedAt
+                    ? `Last synchronized ${formatBackupDate(syncQuery.data.lastSyncedAt)}`
+                    : "Not synchronized yet"}
+                </p>
+              </div>
+            ) : null}
+
+            {!isMobile && pairingQuery.data ? (
+              <div className="border-t border-line px-5 py-3">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-xs font-medium text-ink">Pairing key</span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    loading={pairingToggleMutation.isPending}
+                    onClick={() =>
+                      pairingToggleMutation.mutate(!pairingQuery.data?.required)
+                    }
+                  >
+                    {pairingQuery.data.required ? "Disable" : "Require"}
+                  </Button>
+                </div>
+                {pairingQuery.data.required ? (
+                  <div className="mt-2 flex items-center gap-2">
+                    <span className="font-mono text-lg font-semibold tracking-[0.3em] text-ink">
+                      {pairingQuery.data.pin ?? "----"}
+                    </span>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      loading={regenerateKeyMutation.isPending}
+                      onClick={() => regenerateKeyMutation.mutate()}
+                    >
+                      New key
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {isMobile ? (
+              <div className="border-t border-line px-5 py-3">
+                <div className="flex items-center gap-2">
+                  <Input
+                    value={pairingPin}
+                    onChange={(event) =>
+                      setPairingPin(event.target.value.replace(/\D/g, "").slice(0, 4))
+                    }
+                    inputMode="numeric"
+                    maxLength={4}
+                    placeholder="4-digit key"
+                    aria-label="Pairing key"
+                    className="h-9 w-32 text-center font-mono tracking-[0.3em]"
+                  />
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={pairingPin.length !== 4}
+                    loading={pairMutation.isPending}
+                    onClick={() => pairMutation.mutate()}
+                  >
+                    Pair
+                  </Button>
+                </div>
+                {pairingQuery.data && pairingQuery.data.pairedDevices > 0 ? (
+                  <p className="mt-1.5 text-[10px] text-faint">Paired</p>
+                ) : null}
+              </div>
+            ) : null}
+
+            {conflictsQuery.data && conflictsQuery.data.length > 0 ? (
+              <div className="border-t border-line">
+                <div className="flex items-center justify-between gap-2 px-5 py-3">
+                  <div>
+                    <div className="text-xs font-medium text-ink">
+                      Concurrent edits preserved
+                    </div>
+                    <p className="mt-0.5 text-[10px] leading-4 text-faint">
+                      Note conflicts are kept as separate Markdown copies. Other
+                      records keep the newest version while the other edit stays in
+                      this journal.
+                    </p>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    loading={clearConflictsMutation.isPending}
+                    onClick={() => clearConflictsMutation.mutate()}
+                  >
+                    Clear
+                  </Button>
+                </div>
+                {conflictsQuery.data.map((conflict) => (
+                  <div
+                    key={conflict.id}
+                    className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-5 py-2.5 text-[11px]"
+                  >
+                    <span className="font-medium capitalize text-ink">
+                      {conflict.entityType}
+                    </span>
+                    <span className="font-mono text-[10px] text-faint">
+                      revisions {conflict.localRevision} / {conflict.remoteRevision}
+                    </span>
+                    <span className="text-[10px] text-faint">
+                      {formatBackupDate(conflict.createdAt)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            <div className="flex justify-end border-t border-line bg-surface-2/30 px-5 py-2.5">
+              <Button
+                variant="ghost"
+                size="sm"
+                loading={syncNowMutation.isPending}
+                onClick={() => syncNowMutation.mutate()}
+              >
+                Sync now
+              </Button>
+            </div>
+          </section>
+
+          {!isMobile ? (
+            <section className="overflow-hidden rounded-2xl border border-line bg-surface">
+              <div className="px-5 py-4">
+                <h2 className="text-sm font-semibold text-ink">Startup & tray</h2>
+                <p className="mt-1 text-xs leading-5 text-muted">
+                  Growlog keeps running in the system tray so quick notes work from any
+                  app. Closing the main window hides it instead of quitting.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3">
+                <div>
+                  <div className="text-xs font-medium text-ink">Launch at login</div>
+                </div>
+                <Button
+                  variant={settings.autostartEnabled ? "secondary" : "primary"}
+                  size="sm"
+                  loading={autostartMutation.isPending}
+                  onClick={() => autostartMutation.mutate(!settings.autostartEnabled)}
+                >
+                  {settings.autostartEnabled ? "Disable" : "Enable"}
+                </Button>
+              </div>
+            </section>
+          ) : null}
 
           <section className="overflow-hidden rounded-2xl border border-line bg-surface">
             <div className="px-5 py-4">
@@ -696,81 +698,79 @@ export function SettingsPage({
           </section>
 
           {!isMobile ? (
-          <section className="overflow-hidden rounded-2xl border border-line bg-surface">
-            <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
-              <div>
-                <h2 className="text-sm font-semibold text-ink">Global shortcuts</h2>
-                <p className="mt-0.5 text-xs text-muted">
-                  Open Growlog or start a note from anywhere.
-                </p>
+            <section className="overflow-hidden rounded-2xl border border-line bg-surface">
+              <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+                <div>
+                  <h2 className="text-sm font-semibold text-ink">Global shortcuts</h2>
+                  <p className="mt-0.5 text-xs text-muted">
+                    Open Growlog or start a note from anywhere.
+                  </p>
+                </div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  type="button"
+                  onClick={() => {
+                    void showCaptureWindow().catch((cause) =>
+                      pushToast(String(cause), "error"),
+                    );
+                  }}
+                >
+                  <Command className="h-3.5 w-3.5" />
+                  New quick note
+                </Button>
               </div>
-              <Button
-                variant="secondary"
-                size="sm"
-                type="button"
-                onClick={() => {
-                  void showCaptureWindow().catch((cause) =>
-                    pushToast(String(cause), "error"),
-                  );
-                }}
-              >
-                <Command className="h-3.5 w-3.5" />
-                New quick note
-              </Button>
-            </div>
-            <div className="grid border-t border-line sm:grid-cols-2">
-              <div className="flex items-center justify-between gap-3 px-5 py-3">
-                <span className="text-xs text-muted">Open app</span>
-                <kbd className="rounded-lg border border-line bg-canvas px-2.5 py-1.5 font-mono text-[11px] text-ink">
-                  {settings.shortcut.openTrigger}
-                </kbd>
+              <div className="grid border-t border-line sm:grid-cols-2">
+                <div className="flex items-center justify-between gap-3 px-5 py-3">
+                  <span className="text-xs text-muted">Open app</span>
+                  <kbd className="rounded-lg border border-line bg-canvas px-2.5 py-1.5 font-mono text-[11px] text-ink">
+                    {settings.shortcut.openTrigger}
+                  </kbd>
+                </div>
+                <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-3 sm:border-l sm:border-t-0">
+                  <span className="text-xs text-muted">New quick note</span>
+                  <kbd className="rounded-lg border border-line bg-canvas px-2.5 py-1.5 font-mono text-[11px] text-ink">
+                    {settings.shortcut.trigger}
+                  </kbd>
+                </div>
               </div>
-              <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-3 sm:border-l sm:border-t-0">
-                <span className="text-xs text-muted">New quick note</span>
-                <kbd className="rounded-lg border border-line bg-canvas px-2.5 py-1.5 font-mono text-[11px] text-ink">
-                  {settings.shortcut.trigger}
-                </kbd>
-              </div>
-            </div>
-            <p className="border-t border-line px-5 py-2.5 text-[10px] text-faint">
-              {settings.shortcut.registered
-                ? `Registered · ${settings.shortcut.mode}`
-                : settings.shortcut.message}
-            </p>
-            {!settings.shortcut.registered &&
-            navigator.userAgent.includes("Linux") ? (
-              <p className="border-t border-line px-5 py-2.5 text-[10px] leading-4 text-faint">
-                Wayland needs a desktop with the GlobalShortcuts portal
-                (GNOME 48+, KDE). On older GNOME/Wayland, sign in with X11 or
-                add a custom shortcut in the desktop settings.
+              <p className="border-t border-line px-5 py-2.5 text-[10px] text-faint">
+                {settings.shortcut.registered
+                  ? `Registered · ${settings.shortcut.mode}`
+                  : settings.shortcut.message}
               </p>
-            ) : null}
-          </section>
+              {!settings.shortcut.registered &&
+              navigator.userAgent.includes("Linux") ? (
+                <p className="border-t border-line px-5 py-2.5 text-[10px] leading-4 text-faint">
+                  Wayland needs a desktop with the GlobalShortcuts portal
+                  (GNOME 48+, KDE). On older GNOME/Wayland, sign in with X11 or
+                  add a custom shortcut in the desktop settings.
+                </p>
+              ) : null}
+            </section>
           ) : null}
 
           {!isMobile ? (
-          <section className="overflow-hidden rounded-2xl border border-line bg-surface">
-            <div className="px-5 py-4">
-              <h2 className="text-sm font-semibold text-ink">Startup & tray</h2>
-              <p className="mt-1 text-xs leading-5 text-muted">
-                Growlog keeps running in the system tray so quick notes work from any
-                app. Closing the main window hides it instead of quitting.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3">
-              <div>
-                <div className="text-xs font-medium text-ink">Launch at login</div>
+            <section className="overflow-hidden rounded-2xl border border-line bg-surface">
+              <div className="px-5 py-4">
+                <h2 className="text-sm font-semibold text-ink">Spotlight search</h2>
+                <p className="mt-1 text-xs leading-5 text-muted">
+                  Search notes, tasks, and pages from anywhere in Growlog.
+                </p>
               </div>
-              <Button
-                variant={settings.autostartEnabled ? "secondary" : "primary"}
-                size="sm"
-                loading={autostartMutation.isPending}
-                onClick={() => autostartMutation.mutate(!settings.autostartEnabled)}
-              >
-                {settings.autostartEnabled ? "Disable" : "Enable"}
-              </Button>
-            </div>
-          </section>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3">
+                <div>
+                  <div className="text-xs font-medium text-ink">Search shortcut</div>
+                  <p className="mt-0.5 text-[10px] text-faint">
+                    Click the shortcut, then press a new combination.
+                  </p>
+                </div>
+                <ShortcutRecorder
+                  value={searchShortcut}
+                  onChange={changeSearchShortcut}
+                />
+              </div>
+            </section>
           ) : null}
 
           <section className="overflow-hidden rounded-2xl border border-line bg-surface">

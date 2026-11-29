@@ -1,11 +1,11 @@
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { setSetting } from "@/lib/api";
 
-export const DEFAULT_SEARCH_SHORTCUT = "Mod+Alt+K";
+export const DEFAULT_SEARCH_SHORTCUT = "Mod+K";
 export const SEARCH_SHORTCUT_EVENT = "growlog:search-shortcut-changed";
 const STORAGE_KEY = "growlog-search-shortcut";
 const VERSION_KEY = "growlog-search-shortcut-version";
-const SHORTCUT_VERSION = "2";
+const SHORTCUT_VERSION = "3";
 let shortcutRecording = false;
 
 export function setShortcutRecording(value: boolean) {
@@ -98,7 +98,7 @@ export function getSearchShortcut() {
   const stored = localStorage.getItem(STORAGE_KEY);
   if (localStorage.getItem(VERSION_KEY) !== SHORTCUT_VERSION) {
     // Migrate the previous default, but keep a deliberately custom shortcut.
-    if (!stored || stored === "Mod+K") {
+    if (!stored || stored === "Mod+Alt+K" || stored === "Mod+K") {
       localStorage.setItem(STORAGE_KEY, DEFAULT_SEARCH_SHORTCUT);
     }
     localStorage.setItem(VERSION_KEY, SHORTCUT_VERSION);
