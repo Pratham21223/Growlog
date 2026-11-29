@@ -300,9 +300,12 @@ function VaultListPage() {
     if (targetScope) next.scope = targetScope;
     navigate("vault", next);
   };
-  const openNote = (id: string) => {
+  const openNote = (id: string, find?: string) => {
     void queryClient.invalidateQueries({ queryKey: ["notes"] });
-    navigate("vault", { note: id });
+    navigate(
+      "vault",
+      find ? { note: id, find } : { note: id },
+    );
   };
   const pin = (note: NoteSummary) =>
     pinMutation.mutate({ id: note.id, pinned: !note.pinned });
@@ -448,7 +451,7 @@ function VaultListPage() {
             <NoteRow
               key={note.id}
               note={note}
-              onOpen={() => openNote(note.id)}
+              onOpen={() => openNote(note.id, debouncedSearch)}
               onPin={() => pin(note)}
             />
           ))}
@@ -573,7 +576,13 @@ function NewNotePage({ scopeId }: { scopeId: string | null }) {
   );
 }
 
-function NoteEditorPage({ id }: { id: string }) {
+function NoteEditorPage({
+  id,
+  initialFind = "",
+}: {
+  id: string;
+  initialFind?: string;
+}) {
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
   const [title, setTitle] = useState("");
@@ -590,8 +599,8 @@ function NoteEditorPage({ id }: { id: string }) {
   const editorRef = useRef<WysiwygEditorHandle>(null);
   const noteScrollRef = useRef<HTMLDivElement>(null);
   const noteContentRef = useRef<HTMLDivElement>(null);
-  const [findOpen, setFindOpen] = useState(false);
-  const [findSeed, setFindSeed] = useState("");
+  const [findOpen, setFindOpen] = useState(Boolean(initialFind));
+  const [findSeed, setFindSeed] = useState(initialFind);
   const repairingImagesRef = useRef(false);
   const latestRef = useRef({ title: "", body: "", modifiedAt, dirty, saving });
   const dirtyRef = useRef(dirty);
@@ -617,9 +626,9 @@ function NoteEditorPage({ id }: { id: string }) {
   }, [id]);
 
   useEffect(() => {
-    setFindOpen(false);
-    setFindSeed("");
-  }, [id]);
+    setFindSeed(initialFind);
+    setFindOpen(Boolean(initialFind));
+  }, [id, initialFind]);
 
   const openFind = useCallback(() => {
     let selected = "";
@@ -1298,7 +1307,14 @@ export function VaultPage() {
     if (lastNote) navigate("vault", { note: lastNote });
   }, [isNew, noteId, query]);
 
-  if (noteId) return <NoteEditorPage id={noteId} />;
+  if (noteId) {
+    return (
+      <NoteEditorPage
+        id={noteId}
+        initialFind={query.get("find")?.trim() ?? ""}
+      />
+    );
+  }
   if (isNew) return <NewNotePage scopeId={query.get("scope")} />;
   return <VaultListPage />;
 }

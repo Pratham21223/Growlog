@@ -139,7 +139,10 @@ export function SearchPalette({
         view: "day",
       });
     } else {
-      navigate("vault", { note: result.note.id });
+      navigate("vault", {
+        note: result.note.id,
+        ...(debounced ? { find: debounced } : {}),
+      });
     }
     onClose();
   };
