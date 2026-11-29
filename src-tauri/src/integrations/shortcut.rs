@@ -2,6 +2,8 @@
 use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
 #[cfg(target_os = "linux")]
 use futures_util::StreamExt;
+#[cfg(target_os = "linux")]
+use std::fs;
 use tauri::{AppHandle, Manager};
 
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
@@ -95,6 +97,53 @@ fn set_status(app: &AppHandle, mode: &str, registered: bool, message: &str) {
 }
 
 #[cfg(target_os = "linux")]
+fn ensure_portal_launcher() {
+    let app_id = PORTAL_APP_ID;
+    let data_home = std::env::var_os("XDG_DATA_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".local/share"))
+        });
+    let Some(data_home) = data_home else {
+        return;
+    };
+    let user_path = data_home
+        .join("applications")
+        .join(format!("{app_id}.desktop"));
+    if user_path.is_file()
+        || std::path::Path::new("/usr/share/applications")
+            .join(format!("{app_id}.desktop"))
+            .is_file()
+        || std::path::Path::new("/usr/local/share/applications")
+            .join(format!("{app_id}.desktop"))
+            .is_file()
+    {
+        return;
+    }
+    let executable = std::env::var_os("APPIMAGE")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::current_exe().ok());
+    let Some(executable) = executable else {
+        return;
+    };
+    let Some(parent) = user_path.parent() else {
+        return;
+    };
+    if let Err(error) = fs::create_dir_all(parent) {
+        tracing::warn!("could not create portal launcher directory: {error}");
+        return;
+    }
+    let desktop = format!(
+        "[Desktop Entry]\nType=Application\nName=Growlog\nExec=\"{}\"\nIcon=growlog\nTerminal=false\nNoDisplay=true\nStartupWMClass=Growlog\n",
+        executable.display()
+    );
+    match fs::write(&user_path, desktop) {
+        Ok(()) => tracing::info!("installed portal desktop entry at {}", user_path.display()),
+        Err(error) => tracing::warn!("could not write portal desktop entry: {error}"),
+    }
+}
+
+#[cfg(target_os = "linux")]
 pub fn start(app: AppHandle) {
     if std::env::var("GROWLOG_DISABLE_GLOBAL_SHORTCUT").as_deref() == Ok("1") {
         set_status(
@@ -105,6 +154,8 @@ pub fn start(app: AppHandle) {
         );
         return;
     }
+
+    ensure_portal_launcher();
 
     if x11_session() {
         // The plugin dispatches to the main thread internally; registering from
