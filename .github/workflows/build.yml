@@ -1,4 +1,4 @@
-name: Build desktop bundles
+name: Build desktop and Android packages
 
 on:
   workflow_dispatch:
@@ -91,3 +91,103 @@ jobs:
           name: growlog-${{ matrix.platform }}
           path: ${{ matrix.artifact }}
           if-no-files-found: error
+
+  android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-37.0 build-tools;37.0.0 ndk;27.0.12077973"
+          log-accepted-android-sdk-licenses: true
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Add Rust Android targets
+        run: rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: android-${{ hashFiles('src-tauri/Cargo.lock') }}
+
+      - run: npm ci
+
+      - name: Configure Android release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE="$RUNNER_TEMP/growlog-release.jks"
+          KEY_ALIAS="${ANDROID_KEY_ALIAS:-growlog}"
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            if [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ]; then
+              echo "::error::ANDROID_KEYSTORE_PASSWORD is required when ANDROID_KEYSTORE_BASE64 is set."
+              exit 1
+            fi
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
+            KEY_PASSWORD="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+          else
+            echo "::notice::No Android signing secrets configured; generating an ephemeral key for this run."
+            KEYSTORE_PASSWORD="$(openssl rand -hex 24)"
+            KEY_PASSWORD="$KEYSTORE_PASSWORD"
+            keytool -genkeypair \
+              -keystore "$KEYSTORE" \
+              -alias "$KEY_ALIAS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$KEYSTORE_PASSWORD" \
+              -keypass "$KEY_PASSWORD" \
+              -dname "CN=Growlog CI, OU=Local, O=Growlog, C=IN" \
+              >/dev/null 2>&1
+          fi
+          mkdir -p src-tauri/gen/android
+          cat > src-tauri/gen/android/keystore.properties <<EOF
+          storeFile=$KEYSTORE
+          storePassword=${ANDROID_KEYSTORE_PASSWORD:-$KEYSTORE_PASSWORD}
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+          chmod 600 "$KEYSTORE" src-tauri/gen/android/keystore.properties
+
+      - name: Build universal Android APK
+        run: |
+          set -euo pipefail
+          export NDK_HOME="$ANDROID_HOME/ndk/27.0.12077973"
+          npm run tauri android build -- --apk
+
+      - name: Collect APK
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          APK="src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk"
+          test -s "$APK"
+          mkdir -p dist/releases
+          cp "$APK" "dist/releases/Growlog-${VERSION}-android.apk"
+          echo "- APK: \`dist/releases/Growlog-${VERSION}-android.apk\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Size: $(stat -c '%s' "$APK") bytes" >> "$GITHUB_STEP_SUMMARY"
+          echo "- SHA-256: $(sha256sum "$APK" | cut -d' ' -f1)" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: growlog-android-apk
+          path: dist/releases/*.apk
+          if-no-files-found: error
+          retention-days: 14
