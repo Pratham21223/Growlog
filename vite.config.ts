@@ -19,6 +19,7 @@ export default defineConfig(() => ({
       input: {
         main: resolve(root, "index.html"),
         capture: resolve(root, "capture.html"),
+        sticky: resolve(root, "sticky.html"),
       },
     },
   },

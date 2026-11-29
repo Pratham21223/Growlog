@@ -26,21 +26,41 @@
         "transparent": true,
         "visible": true,
         "url": "index.html",
-        "focus":false
+        "focus": false
       },
       {
         "label": "capture",
-        "title": "Quick note — Growlog",
+        "title": "Quick note \u2014 Growlog",
         "url": "capture.html",
         "width": 550,
-          "height": 720,
-          "minWidth": 550,
-          "minHeight": 720,
+        "height": 720,
+        "minWidth": 550,
+        "minHeight": 720,
         "resizable": true,
         "decorations": false,
         "alwaysOnTop": false,
         "skipTaskbar": true,
         "center": true,
+        "visible": false,
+        "focus": false,
+        "shadow": true,
+        "transparent": true
+      },
+      {
+        "label": "sticky",
+        "title": "Growlog \u2014 Today",
+        "url": "sticky.html",
+        "width": 350,
+        "height": 430,
+        "minWidth": 260,
+        "minHeight": 260,
+        "x": 1530,
+        "y": 400,
+        "resizable": true,
+        "decorations": false,
+        "alwaysOnTop": false,
+        "skipTaskbar": true,
+        "center": false,
         "visible": false,
         "focus": false,
         "shadow": true,
@@ -54,7 +74,10 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["deb", "appimage"],
+    "targets": [
+      "deb",
+      "appimage"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -63,7 +86,7 @@
       "icons/icon.ico"
     ],
     "category": "Productivity",
-    "shortDescription": "Local-first daily tasks, streaks, and a Markdown vault",
+    "shortDescription": "Manage your Day",
     "longDescription": "Growlog combines a calendar-based task manager, a GitHub-style activity heatmap, recurring tasks with carry-forward, global quick capture, and a plain-Markdown knowledge vault. All data stays on your machine.",
     "linux": {
       "deb": {

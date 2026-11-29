@@ -216,6 +216,18 @@ export function showCaptureWindow() {
   return invoke<void>("show_capture");
 }
 
+export function showMainWindow() {
+  return invoke<void>("show_main");
+}
+
+export function collapseToSticky() {
+  return invoke<void>("collapse_to_sticky_note");
+}
+
+export function hideStickyWindow() {
+  return invoke<void>("hide_sticky_note");
+}
+
 export function hideCaptureWindow() {
   return invoke<void>("hide_capture");
 }

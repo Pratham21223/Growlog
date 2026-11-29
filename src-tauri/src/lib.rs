@@ -45,7 +45,10 @@ fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
                     tracing::warn!("tray quick note failed: {error}");
                 }
             }
-            "quit" => app.exit(0),
+            "quit" => {
+                commands::windows::save_sticky_state(app);
+                app.exit(0);
+            }
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -79,10 +82,8 @@ pub fn run() {
 
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.unminimize();
-                let _ = window.set_focus();
+            if let Err(error) = commands::windows::show_main_window(app) {
+                tracing::warn!("could not show main window: {error}");
             }
         }))
         .plugin(tauri_plugin_opener::init());
@@ -106,15 +107,35 @@ pub fn run() {
                 match window.label() {
                     "main" if TRAY_READY.load(Ordering::Relaxed) => {
                         api.prevent_close();
-                        let _ = window.hide();
+                        if let Err(error) =
+                            commands::windows::collapse_to_sticky(window.app_handle())
+                        {
+                            tracing::warn!("could not collapse to sticky note: {error}");
+                            let _ = window.hide();
+                        }
                     }
                     "main" => window.app_handle().exit(0),
                     "capture" => {
                         api.prevent_close();
                         let _ = window.hide();
                     }
+                    "sticky" => {
+                        api.prevent_close();
+                        commands::windows::save_sticky_state(window.app_handle());
+                        let _ = window.hide();
+                    }
                     _ => {}
                 }
+            }
+
+            if let WindowEvent::Resized(_) = event
+                && window.label() == "main"
+                && window.is_visible().unwrap_or(false)
+                && window.is_minimized().unwrap_or(false)
+                && TRAY_READY.load(Ordering::Relaxed)
+                && let Err(error) = commands::windows::collapse_to_sticky(window.app_handle())
+            {
+                tracing::warn!("could not collapse minimized window to sticky note: {error}");
             }
         })
         .setup(|app| {
@@ -171,6 +192,8 @@ pub fn run() {
                 shortcut: Mutex::new(ShortcutStatus::default()),
             });
 
+            commands::windows::ensure_sticky_kwin_rule(app.handle());
+
             if let Err(error) = setup_tray(app.handle()) {
                 tracing::warn!("system tray unavailable: {error}");
             }
@@ -194,6 +217,9 @@ pub fn run() {
             commands::health::health_check,
             commands::windows::show_capture,
             commands::windows::hide_capture,
+            commands::windows::show_main,
+            commands::windows::collapse_to_sticky_note,
+            commands::windows::hide_sticky_note,
             commands::scopes::list_scopes,
             commands::scopes::create_scope,
             commands::scopes::update_scope,
@@ -210,6 +236,7 @@ pub fn run() {
             commands::tasks::update_task,
             commands::tasks::set_task_completed,
             commands::tasks::delete_task,
+            commands::tasks::reorder_tasks,
             commands::activity::get_activity,
             commands::activity::get_activity_day,
             commands::recurrence::list_recurrence_rules,

@@ -1,6 +1,213 @@
-use tauri::{Emitter, Manager};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use tauri::{Emitter, Manager, PhysicalPosition};
+
+use crate::db::repositories::settings as settings_repo;
+use crate::state::AppState;
 
 use crate::error::AppError;
+
+fn kwin_config_path() -> Option<PathBuf> {
+    if let Some(config) = std::env::var_os("XDG_CONFIG_HOME") {
+        return Some(PathBuf::from(config).join("kwinrulesrc"));
+    }
+    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config").join("kwinrulesrc"))
+}
+
+fn is_kde_session() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP")
+        .map(|desktop| {
+            let desktop = desktop.to_ascii_lowercase();
+            desktop.contains("kde") || desktop.contains("plasma")
+        })
+        .unwrap_or(false)
+}
+
+fn kread(config: &Path, group: &str, key: &str) -> Option<String> {
+    let output = Command::new("kreadconfig6")
+        .args(["--file", config.to_str()?, "--group", group, "--key", key])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!value.is_empty()).then_some(value)
+}
+
+fn kwrite(config: &Path, group: &str, key: &str, value: &str) -> bool {
+    Command::new("kwriteconfig6")
+        .args([
+            "--file",
+            config.to_str().unwrap_or_default(),
+            "--group",
+            group,
+            "--key",
+            key,
+            value,
+        ])
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+fn sticky_kwin_rule(config: &Path) -> Option<String> {
+    let count = kread(config, "General", "count")?.parse::<u32>().ok()?;
+    (1..=count).find_map(|id| {
+        let group = id.to_string();
+        (kread(config, &group, "Description").as_deref() == Some("Growlog sticky note"))
+            .then_some(group)
+    })
+}
+
+fn reconfigure_kwin() {
+    let _ = Command::new("qdbus6")
+        .args(["org.kde.KWin", "/KWin", "reconfigure"])
+        .status();
+}
+
+fn write_sticky_kwin_rule(config: &Path, group: &str, position: (i32, i32)) {
+    kwrite(config, group, "Description", "Growlog sticky note");
+    kwrite(config, group, "title", "Growlog — Today");
+    kwrite(config, group, "titlematch", "1");
+    kwrite(config, group, "types", "1");
+    kwrite(
+        config,
+        group,
+        "position",
+        &format!("{},{}", position.0, position.1),
+    );
+    kwrite(config, group, "positionrule", "4");
+    kwrite(config, group, "above", "false");
+    kwrite(config, group, "aboverule", "0");
+    kwrite(config, group, "below", "true");
+    kwrite(config, group, "belowrule", "2");
+    kwrite(config, group, "skiptaskbar", "true");
+    kwrite(config, group, "skiptaskbarrule", "2");
+    kwrite(config, group, "skipswitcher", "true");
+    kwrite(config, group, "skipswitcherrule", "2");
+    kwrite(config, group, "growlogVersion", "9");
+}
+
+pub fn ensure_sticky_kwin_rule(app: &tauri::AppHandle) {
+    #[cfg(target_os = "linux")]
+    {
+        if !is_kde_session() {
+            return;
+        }
+        let Some(config) = kwin_config_path() else {
+            return;
+        };
+        let Some(window) = app.get_webview_window("sticky") else {
+            return;
+        };
+        let monitor = app
+            .get_webview_window("main")
+            .and_then(|main| main.current_monitor().ok().flatten())
+            .or_else(|| window.primary_monitor().ok().flatten());
+        let Some(monitor) = monitor else {
+            return;
+        };
+        let area = monitor.work_area();
+        let margin = 16;
+        // Top-right, with 60px clearing KDE's top panel and a comfortable
+        // desktop margin.
+        let position = (
+            area.position.x + area.size.width as i32 - 350 - margin,
+            area.position.y + 60,
+        );
+        if let Some(group) = sticky_kwin_rule(&config) {
+            // Update rules created by older builds that computed the wrong size.
+            if kread(&config, &group, "growlogVersion").as_deref() != Some("9") {
+                write_sticky_kwin_rule(&config, &group, position);
+                reconfigure_kwin();
+                tracing::info!("updated KWin sticky note placement rule");
+            }
+            return;
+        }
+        let group = kread(&config, "General", "count")
+            .and_then(|count| count.parse::<u32>().ok())
+            .unwrap_or(0)
+            + 1;
+        let group = group.to_string();
+        kwrite(&config, "General", "count", &group);
+        write_sticky_kwin_rule(&config, &group, position);
+        reconfigure_kwin();
+        tracing::info!("installed KWin sticky note placement rule");
+    }
+}
+
+fn update_sticky_kwin_rule(position: (i32, i32)) {
+    #[cfg(target_os = "linux")]
+    {
+        if !is_kde_session() {
+            return;
+        }
+        let Some(config) = kwin_config_path() else {
+            return;
+        };
+        let Some(group) = sticky_kwin_rule(&config) else {
+            return;
+        };
+        kwrite(
+            &config,
+            &group,
+            "position",
+            &format!("{},{}", position.0, position.1),
+        );
+        kwrite(&config, &group, "growlogVersion", "9");
+        reconfigure_kwin();
+    }
+}
+
+fn sticky_saved_position(app: &tauri::AppHandle) -> Option<(i32, i32)> {
+    let state = app.try_state::<AppState>()?;
+    let connection = state.db.lock().ok()?;
+    let x = settings_repo::get(&connection, "sticky_x")
+        .ok()??
+        .parse::<i32>()
+        .ok()?;
+    let y = settings_repo::get(&connection, "sticky_y")
+        .ok()??
+        .parse::<i32>()
+        .ok()?;
+    Some((x, y))
+}
+
+fn save_sticky_position(app: &tauri::AppHandle) -> Result<(), AppError> {
+    let window = app
+        .get_webview_window("sticky")
+        .ok_or_else(|| AppError::new("window", "The sticky note window is not available."))?;
+    if !window.is_visible().unwrap_or(false) {
+        return Ok(());
+    }
+    let size = window.inner_size()?;
+    if size.width < 200 || size.height < 200 || size.width > 900 || size.height > 900 {
+        return Ok(());
+    }
+    let position = window.outer_position()?;
+    if position.x == 0 && position.y == 0 {
+        return Ok(());
+    }
+    update_sticky_kwin_rule((position.x, position.y));
+    let state = app
+        .try_state::<AppState>()
+        .ok_or_else(|| AppError::new("state", "Application state is unavailable."))?;
+    let connection = state
+        .db
+        .lock()
+        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+    settings_repo::set(&connection, "sticky_x", &position.x.to_string())?;
+    settings_repo::set(&connection, "sticky_y", &position.y.to_string())?;
+    Ok(())
+}
+
+pub fn save_sticky_state(app: &tauri::AppHandle) {
+    if let Err(error) = save_sticky_position(app) {
+        tracing::debug!("could not save sticky note position: {error}");
+    }
+}
 
 pub fn show_capture_window(app: &tauri::AppHandle) -> Result<(), AppError> {
     let window = app
@@ -15,13 +222,90 @@ pub fn show_capture_window(app: &tauri::AppHandle) -> Result<(), AppError> {
     Ok(())
 }
 
+pub fn show_sticky_window(app: &tauri::AppHandle) -> Result<(), AppError> {
+    let window = app
+        .get_webview_window("sticky")
+        .ok_or_else(|| AppError::new("window", "The sticky note window is not available."))?;
+
+    let _ = window.set_always_on_top(false);
+    let _ = window.unmaximize();
+    let _ = window.set_size(tauri::PhysicalSize::new(350, 430));
+    window.show()?;
+
+    // Restore the last position when it is still fully visible on a monitor;
+    // otherwise start in the top-right corner of the monitor showing Growlog.
+    let size = window.inner_size()?;
+    let monitors = window.available_monitors().unwrap_or_default();
+    let saved = sticky_saved_position(app)
+        .filter(|(x, y)| *x != 0 || *y != 0)
+        .filter(|(x, y)| {
+            monitors.iter().any(|monitor| {
+                let area = monitor.work_area();
+                *x >= area.position.x
+                    && *y >= area.position.y
+                    && *x + size.width as i32 <= area.position.x + area.size.width as i32
+                    && *y + size.height as i32 <= area.position.y + area.size.height as i32
+            })
+        });
+
+    let monitor = app
+        .get_webview_window("main")
+        .and_then(|main| main.current_monitor().ok().flatten())
+        .or_else(|| window.current_monitor().ok().flatten())
+        .or_else(|| window.primary_monitor().ok().flatten());
+
+    let position = saved.or_else(|| {
+        monitor.map(|monitor| {
+            let area = monitor.work_area();
+            let margin = 16;
+            let area_right = area.position.x + area.size.width as i32;
+            let area_bottom = area.position.y + area.size.height as i32;
+            let width = size.width as i32;
+            let height = size.height as i32;
+            (
+                (area.position.x + margin).min(area_right - width - margin),
+                (area.position.y + 60).min(area_bottom - height - margin),
+            )
+        })
+    });
+
+    if let Some((x, y)) = position {
+        window.set_position(PhysicalPosition::new(x, y))?;
+        tracing::info!(
+            x,
+            y,
+            width = size.width,
+            height = size.height,
+            saved = saved.is_some(),
+            "sticky note positioned"
+        );
+    }
+
+    window.set_focus()?;
+    Ok(())
+}
+
 pub fn show_main_window(app: &tauri::AppHandle) -> Result<(), AppError> {
+    if let Some(sticky) = app.get_webview_window("sticky") {
+        if sticky.is_visible().unwrap_or(false) {
+            save_sticky_state(app);
+        }
+        let _ = sticky.hide();
+    }
     let window = app
         .get_webview_window("main")
         .ok_or_else(|| AppError::new("window", "The main window is not available."))?;
     window.show()?;
     window.unminimize()?;
     window.set_focus()?;
+    Ok(())
+}
+
+pub fn collapse_to_sticky(app: &tauri::AppHandle) -> Result<(), AppError> {
+    show_sticky_window(app)?;
+    if let Some(main) = app.get_webview_window("main") {
+        main.hide()?;
+    }
     Ok(())
 }
 
@@ -35,6 +319,26 @@ pub fn hide_capture(app: tauri::AppHandle) -> Result<(), AppError> {
     let window = app
         .get_webview_window("capture")
         .ok_or_else(|| AppError::new("window", "The quick note window is not available."))?;
+    window.hide()?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn show_main(app: tauri::AppHandle) -> Result<(), AppError> {
+    show_main_window(&app)
+}
+
+#[tauri::command]
+pub fn collapse_to_sticky_note(app: tauri::AppHandle) -> Result<(), AppError> {
+    collapse_to_sticky(&app)
+}
+
+#[tauri::command]
+pub fn hide_sticky_note(app: tauri::AppHandle) -> Result<(), AppError> {
+    let window = app
+        .get_webview_window("sticky")
+        .ok_or_else(|| AppError::new("window", "The sticky note window is not available."))?;
+    save_sticky_state(&app);
     window.hide()?;
     Ok(())
 }

@@ -9,6 +9,7 @@ import {
   X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { collapseToSticky } from "@/lib/api";
 
 export function WindowBar({
   sidebarOpen,
@@ -44,9 +45,12 @@ export function WindowBar({
 
   const controls = [
     {
-      label: "Minimize",
+      label: "Minimize to sticky note",
       icon: Minus,
-      onClick: () => void appWindow.minimize().catch(() => undefined),
+      onClick: () =>
+        void collapseToSticky().catch(() =>
+          appWindow.minimize().catch(() => undefined),
+        ),
       danger: false,
     },
     {
@@ -62,9 +66,12 @@ export function WindowBar({
       danger: false,
     },
     {
-      label: "Close to tray",
+      label: "Close to sticky note",
       icon: X,
-      onClick: () => void appWindow.close().catch(() => undefined),
+      onClick: () =>
+        void collapseToSticky().catch(() =>
+          appWindow.close().catch(() => undefined),
+        ),
       danger: true,
     },
   ];
