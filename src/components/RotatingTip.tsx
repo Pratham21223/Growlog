@@ -2,18 +2,9 @@ import { useEffect, useState } from "react";
 import { Lightbulb, RefreshCw } from "lucide-react";
 
 const TIPS = [
-  "Press Ctrl+K to search notes and tasks.",
-  "Press Ctrl+Alt+N to capture a note from anywhere.",
-  "Scan a folder of .md files into a new scope.",
-  "Import a single .md file straight into a scope.",
   "Pair your devices on the same Wi-Fi.",
-  "Pin the sticky note to keep it above other windows.",
-  "Open another Growlog window from the tray.",
-  "Drag tasks to reorder your day.",
-  "Click a task once to complete it; double-click to edit.",
-  "Click a day in Activity to see what you finished.",
-  "Press N on Today to jump to the task box.",
-  "Use Auto theme for daylight hours.",
+  "Press Ctrl+Alt+N for quick notes.",
+  "Scan a folder of Markdown files into a scope.",
 ];
 
 const STORAGE_KEY = "growlog-tip-index";
