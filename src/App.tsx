@@ -327,6 +327,65 @@ function Shell() {
   }, []);
 
   useEffect(() => {
+    if (!isMobile) return;
+    let startX = 0;
+    let startY = 0;
+    let tracking = false;
+    const onTouchStart = (event: TouchEvent) => {
+      if (event.touches.length !== 1) {
+        tracking = false;
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (
+        target?.closest(
+          "input, textarea, select, [contenteditable='true'], [role='dialog'], .overflow-x-auto",
+        )
+      ) {
+        tracking = false;
+        return;
+      }
+      const touch = event.touches[0];
+      startX = touch.clientX;
+      startY = touch.clientY;
+      tracking = true;
+    };
+    const onTouchEnd = (event: TouchEvent) => {
+      if (!tracking) return;
+      tracking = false;
+      const touch = event.changedTouches[0];
+      if (!touch) return;
+      const deltaX = touch.clientX - startX;
+      const deltaY = touch.clientY - startY;
+      if (
+        Math.abs(deltaX) < 70 ||
+        Math.abs(deltaY) > 60 ||
+        Math.abs(deltaX) < Math.abs(deltaY) * 1.4
+      ) {
+        return;
+      }
+      if (deltaX > 0 && !sidebarOpen) {
+        event.preventDefault();
+        toggleSidebar();
+      } else if (deltaX < 0 && sidebarOpen) {
+        event.preventDefault();
+        toggleSidebar();
+      }
+    };
+    const onTouchCancel = () => {
+      tracking = false;
+    };
+    window.addEventListener("touchstart", onTouchStart, { passive: true });
+    window.addEventListener("touchend", onTouchEnd, { passive: false });
+    window.addEventListener("touchcancel", onTouchCancel, { passive: true });
+    return () => {
+      window.removeEventListener("touchstart", onTouchStart);
+      window.removeEventListener("touchend", onTouchEnd);
+      window.removeEventListener("touchcancel", onTouchCancel);
+    };
+  }, [isMobile, sidebarOpen, toggleSidebar]);
+
+  useEffect(() => {
     if (!name || tipShown.current || isMobile) return;
     tipShown.current = true;
     const openKey = navigator.userAgent.includes("Mac")
@@ -509,7 +568,7 @@ function Shell() {
               isMobile
                 ? "fixed inset-y-0 left-0 z-40 w-[248px] bg-canvas shadow-2xl transition-transform duration-200 ease-out"
                 : "transition-[width] duration-200 ease-out",
-              isMobile && !sidebarOpen && "-translate-x-full",
+              isMobile && !sidebarOpen && "pointer-events-none -translate-x-full",
               !isMobile && (sidebarOpen ? "w-[248px]" : "w-0"),
             )}
           >
@@ -537,7 +596,7 @@ function Shell() {
             </button>
           ) : null}
           <main
-            className="min-w-0 flex-1 overflow-y-auto"
+            className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden"
             style={{ paddingBottom: isMobile ? "env(safe-area-inset-bottom)" : undefined }}
           >
             <Suspense

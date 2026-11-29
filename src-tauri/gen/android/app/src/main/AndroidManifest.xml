@@ -37,7 +37,7 @@
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
-            <intent-filter android:label="Open Markdown note">
+            <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
@@ -46,14 +46,14 @@
                 <data android:scheme="file" android:mimeType="text/markdown" />
                 <data android:scheme="file" android:mimeType="text/x-markdown" />
             </intent-filter>
-            <intent-filter android:label="Open Markdown note">
+            <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="content" android:host="*" android:pathPattern=".*\.md" />
-                <data android:scheme="content" android:host="*" android:pathPattern=".*\.markdown" />
-                <data android:scheme="file" android:host="*" android:pathPattern=".*\.md" />
-                <data android:scheme="file" android:host="*" android:pathPattern=".*\.markdown" />
+                <data android:scheme="content" android:host="*" android:pathSuffix=".md" />
+                <data android:scheme="content" android:host="*" android:pathSuffix=".markdown" />
+                <data android:scheme="file" android:host="*" android:pathSuffix=".md" />
+                <data android:scheme="file" android:host="*" android:pathSuffix=".markdown" />
             </intent-filter>
         </activity>
 

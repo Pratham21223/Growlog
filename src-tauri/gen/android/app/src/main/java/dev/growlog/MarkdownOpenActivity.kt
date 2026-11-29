@@ -69,7 +69,7 @@ class MarkdownOpenActivity : Activity() {
         target.delete()
         return
       }
-      File(filesDir, "pending-open-note.txt").writeText(target.absolutePath)
+      File(applicationInfo.dataDir, "pending-open-note.txt").writeText(target.absolutePath)
     } catch (_: Exception) {
       target.delete()
     }
