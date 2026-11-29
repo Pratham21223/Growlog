@@ -16,5 +16,8 @@
         "focus": true
       }
     ]
+  },
+  "bundle": {
+    "fileAssociations": []
   }
 }
