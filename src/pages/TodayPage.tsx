@@ -18,7 +18,6 @@ import {
   useTaskMutations,
 } from "@/components/TaskViews";
 import { DayIdeas } from "@/components/DayIdeas";
-import { RotatingTip } from "@/components/RotatingTip";
 import { formatLongDate } from "@/lib/utils";
 import { fromISODate, todayISO } from "@/lib/dates";
 import { greetingFor, thoughtFor } from "@/lib/quotes";
@@ -170,8 +169,6 @@ export function TodayPage({ name }: { name: string }) {
           </p>
         </div>
       </section>
-
-      <RotatingTip />
 
       <TaskComposer
         scopes={scopesQuery.data ?? []}
