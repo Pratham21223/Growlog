@@ -55,6 +55,9 @@ export PATH="$JAVA_HOME/bin:$PATH"
 # Android SDK / NDK
 # ---------------------------------------------------------------------------
 if [[ -z "${ANDROID_HOME:-}" ]]; then
+  ANDROID_HOME="${ANDROID_SDK_ROOT:-}"
+fi
+if [[ -z "${ANDROID_HOME:-}" ]]; then
   for candidate in \
     "$HOME/Android/Sdk" \
     "$HOME/android-sdk" \
