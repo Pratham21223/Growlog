@@ -87,7 +87,7 @@ export function TaskRow({
   }, []);
 
   const isControl = (target: EventTarget | null) =>
-    target instanceof HTMLElement &&
+    target instanceof Element &&
     Boolean(target.closest("button, input, a, [role='checkbox']"));
 
   return (
@@ -134,7 +134,10 @@ export function TaskRow({
         aria-checked={completed}
         aria-label={completed ? `Uncomplete ${task.title}` : `Complete ${task.title}`}
         disabled={busy}
-        onClick={onToggle}
+        onClick={(event) => {
+          event.stopPropagation();
+          onToggle();
+        }}
         className={cn(
           "mt-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md border transition",
           completed
@@ -186,7 +189,10 @@ export function TaskRow({
       <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
         <button
           type="button"
-          onClick={onEdit}
+          onClick={(event) => {
+            event.stopPropagation();
+            onEdit();
+          }}
           aria-label={`Edit ${task.title}`}
           className="flex h-7 w-7 items-center justify-center rounded-lg text-faint transition hover:bg-surface-2 hover:text-ink"
         >
@@ -194,7 +200,10 @@ export function TaskRow({
         </button>
         <button
           type="button"
-          onClick={onDelete}
+          onClick={(event) => {
+            event.stopPropagation();
+            onDelete();
+          }}
           aria-label={`Delete ${task.title}`}
           className="flex h-7 w-7 items-center justify-center rounded-lg text-faint transition hover:bg-danger/10 hover:text-danger"
         >
