@@ -305,13 +305,6 @@ fn valid_relative_path(relative: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-fn allowed_attachment_extension(extension: &str) -> bool {
-    matches!(
-        extension,
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "pdf"
-    )
-}
-
 fn attachment_relative_path(note_id: &str, path: &str) -> Result<(), AppError> {
     valid_relative_path(path)?;
     let components = Path::new(path)
@@ -329,7 +322,7 @@ fn attachment_relative_path(note_id: &str, path: &str) -> Result<(), AppError> {
         .and_then(|value| value.to_str())
         .map(|value| value.to_ascii_lowercase())
         .unwrap_or_default();
-    if !allowed_attachment_extension(&extension) {
+    if !note_service::allowed_attachment_extension(&extension) {
         return Err(AppError::new("validation", "Unsupported attachment type."));
     }
     Ok(())

@@ -73,6 +73,32 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
+const IMAGE_EXTENSION_BY_MIME: Record<string, string> = {
+  "image/apng": "apng",
+  "image/avif": "avif",
+  "image/bmp": "bmp",
+  "image/gif": "gif",
+  "image/heic": "heic",
+  "image/heif": "heif",
+  "image/jpeg": "jpg",
+  "image/jxl": "jxl",
+  "image/png": "png",
+  "image/svg+xml": "svg",
+  "image/tiff": "tiff",
+  "image/vnd.microsoft.icon": "ico",
+  "image/webp": "webp",
+  "image/x-icon": "ico",
+  "image/x-ms-bmp": "bmp",
+};
+
+function imageExtensionForMime(type: string) {
+  const normalized = type.split(";")[0]?.trim().toLowerCase() ?? "";
+  const known = IMAGE_EXTENSION_BY_MIME[normalized];
+  if (known) return known;
+  const subtype = normalized.split("/")[1] ?? "png";
+  return subtype.split("+")[0]?.replace(/[^a-z0-9]/gi, "") || "png";
+}
+
 function formatTimestamp(value: string) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
@@ -911,7 +937,7 @@ function NoteEditorPage({
       if (!blob.type.startsWith("image/")) {
         throw new Error("The pasted content is not an image.");
       }
-      const extension = (blob.type.split("/")[1] ?? "png").split("+")[0];
+      const extension = imageExtensionForMime(blob.type);
       const file = new File([blob], `pasted-image-${index + 1}.${extension}`, {
         type: blob.type,
       });

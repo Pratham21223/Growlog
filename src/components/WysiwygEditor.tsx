@@ -34,14 +34,24 @@ export interface WysiwygEditorProps {
   readOnly?: boolean;
 }
 
+const IMAGE_FILE_PATTERN =
+  /\.(apng|avif|bmp|cur|dib|gif|heic|heif|ico|jfif|jpe?g|jxl|pjpeg|pjp|png|svgz?|tiff?|webp)$/i;
+
+function isImageFile(file: File) {
+  return (
+    file.type.startsWith("image/") || IMAGE_FILE_PATTERN.test(file.name)
+  );
+}
+
 function imageFiles(data: DataTransfer | null): File[] {
   if (!data) return [];
-  const direct = Array.from(data.files).filter((file) =>
-    file.type.startsWith("image/"),
-  );
+  const direct = Array.from(data.files).filter(isImageFile);
   if (direct.length > 0) return direct;
   return Array.from(data.items)
-    .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+    .filter((item) => {
+      const file = item.getAsFile();
+      return item.kind === "file" && file !== null && isImageFile(file);
+    })
     .map((item) => item.getAsFile())
     .filter((file): file is File => Boolean(file));
 }

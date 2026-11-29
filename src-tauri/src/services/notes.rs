@@ -1091,11 +1091,87 @@ pub fn reconcile_vault(connection: &Connection, vault_path: &Path) -> Result<usi
     Ok(changed)
 }
 
-fn allowed_attachment_extension(extension: &str) -> bool {
+/// Every image format Growlog can keep in the vault. The list is deliberately
+/// broad: common formats render in the webview, while less common camera and
+/// design formats are still stored and synchronized instead of being rejected
+/// at upload time. PDF stays supported because notes can attach documents too.
+pub(crate) fn allowed_attachment_extension(extension: &str) -> bool {
     matches!(
         extension,
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "pdf"
+        "png"
+            | "apng"
+            | "jpg"
+            | "jpeg"
+            | "jpe"
+            | "jfif"
+            | "pjpeg"
+            | "pjp"
+            | "gif"
+            | "webp"
+            | "avif"
+            | "svg"
+            | "svgz"
+            | "bmp"
+            | "dib"
+            | "ico"
+            | "cur"
+            | "tif"
+            | "tiff"
+            | "heic"
+            | "heif"
+            | "jxl"
+            | "pdf"
     )
+}
+
+fn attachment_mime_for_extension(extension: &str) -> Option<&'static str> {
+    match extension {
+        "png" | "apng" => Some("image/png"),
+        "jpg" | "jpeg" | "jpe" | "jfif" | "pjpeg" | "pjp" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "avif" => Some("image/avif"),
+        "svg" | "svgz" => Some("image/svg+xml"),
+        "bmp" | "dib" => Some("image/bmp"),
+        "ico" | "cur" => Some("image/x-icon"),
+        "tif" | "tiff" => Some("image/tiff"),
+        "heic" | "heif" => Some("image/heic"),
+        "jxl" => Some("image/jxl"),
+        "pdf" => Some("application/pdf"),
+        _ => None,
+    }
+}
+
+fn attachment_extension_for_mime(mime_type: &str) -> Option<&'static str> {
+    match mime_type.trim().to_ascii_lowercase().as_str() {
+        "image/png" => Some("png"),
+        "image/jpeg" | "image/pjpeg" => Some("jpg"),
+        "image/gif" => Some("gif"),
+        "image/webp" => Some("webp"),
+        "image/avif" => Some("avif"),
+        "image/svg+xml" => Some("svg"),
+        "image/bmp" | "image/x-ms-bmp" => Some("bmp"),
+        "image/x-icon" | "image/vnd.microsoft.icon" => Some("ico"),
+        "image/tiff" => Some("tiff"),
+        "image/heic" => Some("heic"),
+        "image/heif" => Some("heif"),
+        "image/jxl" => Some("jxl"),
+        "application/pdf" => Some("pdf"),
+        _ => None,
+    }
+}
+
+fn resolve_attachment_mime(mime_type: &str, original_name: &str, extension: &str) -> String {
+    let declared = mime_type.trim().to_ascii_lowercase();
+    if declared.starts_with("image/") || declared == "application/pdf" {
+        return declared;
+    }
+    mime_guess::from_path(original_name)
+        .first_raw()
+        .filter(|value| *value != "application/octet-stream")
+        .map(str::to_string)
+        .or_else(|| attachment_mime_for_extension(extension).map(str::to_string))
+        .unwrap_or_else(|| "application/octet-stream".to_string())
 }
 
 pub fn save_attachment(
@@ -1117,22 +1193,32 @@ pub fn save_attachment(
             "Attachments are limited to 20 MB.",
         ));
     }
-    let extension = Path::new(original_name)
+    let declared_extension = Path::new(original_name)
         .extension()
         .and_then(|value| value.to_str())
         .map(|value| value.to_ascii_lowercase())
-        .or_else(|| {
-            mime_guess::get_mime_extensions_str(mime_type)
-                .and_then(|extensions| extensions.first().copied())
-                .map(str::to_string)
-        })
         .unwrap_or_default();
+    let extension = if allowed_attachment_extension(&declared_extension) {
+        declared_extension
+    } else {
+        mime_guess::get_mime_extensions_str(mime_type)
+            .and_then(|extensions| {
+                extensions
+                    .iter()
+                    .find(|extension| allowed_attachment_extension(extension))
+                    .copied()
+            })
+            .or_else(|| attachment_extension_for_mime(mime_type))
+            .unwrap_or(declared_extension.as_str())
+            .to_string()
+    };
     if !allowed_attachment_extension(&extension) {
         return Err(AppError::new(
             "validation",
-            "Unsupported attachment type. Use PNG, JPEG, GIF, WebP, SVG, or PDF.",
+            "Unsupported attachment type. Use any common image format or PDF.",
         ));
     }
+    let mime_type = resolve_attachment_mime(mime_type, original_name, &extension);
     if !(mime_type.starts_with("image/") || mime_type == "application/pdf") {
         return Err(AppError::new(
             "validation",
@@ -1187,39 +1273,69 @@ pub fn read_note_image(
 ) -> Result<String, AppError> {
     let note = find_by_id(connection, note_id)?
         .ok_or_else(|| AppError::new("not_found", "Note not found."))?;
+    let source = source.trim();
+    if source.is_empty() {
+        return Err(AppError::new("not_found", "Image not found."));
+    }
     if source.starts_with("http://")
         || source.starts_with("https://")
         || source.starts_with("data:")
+        || source.starts_with("blob:")
+        || source.contains("://")
     {
         return Err(AppError::new(
             "validation",
             "Only local vault images can be rendered.",
         ));
     }
+    if Path::new(source).is_absolute() {
+        return Err(AppError::new("path", "Image path must be relative."));
+    }
+
     let note_directory = Path::new(&note.file_path)
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_default();
-    let relative = note_directory.join(source.trim_start_matches("./"));
-    let absolute = vault_path.join(relative);
+    let source_from_root = source.trim_start_matches("../").trim_start_matches("./");
+    let candidates = [
+        // Normal Markdown relative to the note: ../Attachments/<note>/<file>
+        note_directory.join(source.trim_start_matches("./")),
+        // Also accept attachment paths relative to the vault root, which is
+        // how some synced and imported notes store them.
+        PathBuf::from(source_from_root),
+        // Last fallback for a bare file name next to the note.
+        note_directory.join(source),
+    ];
+
     let canonical_vault = vault_path
         .canonicalize()
         .map_err(|error| AppError::io("Cannot resolve the vault", error))?;
-    let canonical = absolute
-        .canonicalize()
-        .map_err(|_| AppError::new("not_found", "Image not found."))?;
-    if !canonical.starts_with(&canonical_vault) {
-        return Err(AppError::new("path", "Image path escapes the vault."));
+    for candidate in candidates {
+        let Ok(canonical) = vault_path.join(candidate).canonicalize() else {
+            continue;
+        };
+        if !canonical.starts_with(&canonical_vault) {
+            continue;
+        }
+        let extension = canonical
+            .extension()
+            .and_then(|value| value.to_str())
+            .map(|value| value.to_ascii_lowercase())
+            .unwrap_or_default();
+        let guessed_mime = mime_guess::from_path(&canonical).first_raw();
+        let mime = match guessed_mime {
+            Some(value) if value.starts_with("image/") => value,
+            _ => match attachment_mime_for_extension(&extension) {
+                Some(value) if value.starts_with("image/") => value,
+                _ => continue,
+            },
+        };
+        let bytes =
+            fs::read(&canonical).map_err(|error| AppError::io("Cannot read the image", error))?;
+        return Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)));
     }
-    let mime = mime_guess::from_path(&canonical)
-        .first_raw()
-        .unwrap_or("application/octet-stream");
-    if !mime.starts_with("image/") {
-        return Err(AppError::new("validation", "The file is not an image."));
-    }
-    let bytes =
-        fs::read(&canonical).map_err(|error| AppError::io("Cannot read the image", error))?;
-    Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
+
+    Err(AppError::new("not_found", "Image not found."))
 }
 
 pub fn export_markdown(title: &str, body: &str, directory: &Path) -> Result<PathBuf, AppError> {
@@ -1494,6 +1610,10 @@ mod tests {
         let image = read_note_image(&connection, vault.path(), &note.id, &source)
             .expect("attachment renders");
         assert!(image.starts_with("data:image/png;base64,"));
+        let root_relative =
+            read_note_image(&connection, vault.path(), &note.id, &attachment.file_path)
+                .expect("vault-relative attachment renders");
+        assert!(root_relative.starts_with("data:image/png;base64,"));
         let wrong =
             read_note_image(&connection, vault.path(), &note.id, "../Attachments/hmm").err();
         // The deliberately wrong path must not render.
@@ -1504,5 +1624,52 @@ mod tests {
         assert!(find_by_id(&connection, &note.id).expect("find").is_none());
         let trash = vault.path().join(".trash");
         assert!(trash.is_dir());
+    }
+
+    #[test]
+    fn common_image_formats_round_trip() {
+        let connection = connection();
+        let vault = tempfile::tempdir().expect("vault");
+        let note = create_note(&connection, vault.path(), "Images", None, None).expect("note");
+
+        let cases = [
+            ("photo.jpeg", "image/jpeg"),
+            ("photo.jfif", "image/jpeg"),
+            ("animation.gif", "image/gif"),
+            ("picture.webp", "image/webp"),
+            ("next-gen.avif", "image/avif"),
+            ("drawing.svg", "image/svg+xml"),
+            ("bitmap.bmp", "image/bmp"),
+            ("icon.ico", "image/x-icon"),
+            ("scan.tiff", "image/tiff"),
+            ("camera.heic", "application/octet-stream"),
+        ];
+        for (name, mime) in cases {
+            let attachment = save_attachment(
+                &connection,
+                vault.path(),
+                &note.id,
+                name,
+                mime,
+                "iVBORw0KGgo=",
+            )
+            .unwrap_or_else(|error| panic!("{name} should be accepted: {error:?}"));
+            let source = format!("../{}", attachment.file_path);
+            let image = read_note_image(&connection, vault.path(), &note.id, &source)
+                .unwrap_or_else(|error| panic!("{name} should render: {error:?}"));
+            assert!(image.starts_with("data:image/"), "{name}: {image}");
+        }
+
+        assert!(
+            save_attachment(
+                &connection,
+                vault.path(),
+                &note.id,
+                "notes.txt",
+                "text/plain",
+                "aGVsbG8=",
+            )
+            .is_err()
+        );
     }
 }
