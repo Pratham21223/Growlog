@@ -20,6 +20,7 @@ pub struct Task {
     pub completed_on: Option<String>,
     pub recurrence_rule_id: Option<String>,
     pub priority: i64,
+    pub sort_order: Option<i64>,
     pub carry_forward_days: i64,
     pub carried: bool,
     pub created_at: String,
@@ -30,7 +31,7 @@ const SELECT_TASK: &str = "
     SELECT t.id, t.title, t.scope_id, s.name, s.color, s.icon,
            t.original_scheduled_date, t.scheduled_date,
            t.completed_at, t.completed_on, t.recurrence_rule_id, t.priority,
-           t.created_at, t.updated_at
+           t.sort_order, t.created_at, t.updated_at
     FROM tasks t
     LEFT JOIN scopes s ON s.id = t.scope_id
 ";
@@ -56,10 +57,11 @@ fn map_task(row: &rusqlite::Row<'_>, today: &str) -> rusqlite::Result<Task> {
         completed_on: row.get(9)?,
         recurrence_rule_id: row.get(10)?,
         priority: row.get(11)?,
+        sort_order: row.get(12)?,
         carry_forward_days,
         carried: carry_forward_days > 0,
-        created_at: row.get(12)?,
-        updated_at: row.get(13)?,
+        created_at: row.get(13)?,
+        updated_at: row.get(14)?,
     })
 }
 
@@ -94,7 +96,10 @@ pub fn list_for_date(
 ) -> Result<Vec<Task>, AppError> {
     let mut statement = connection.prepare(&format!(
         "{SELECT_TASK} WHERE t.scheduled_date = ?1
-         ORDER BY (t.completed_at IS NOT NULL) ASC, t.priority DESC, t.created_at ASC"
+         ORDER BY (t.completed_at IS NOT NULL) ASC,
+                  CASE WHEN t.completed_at IS NULL AND t.sort_order IS NOT NULL THEN 0 ELSE 1 END ASC,
+                  CASE WHEN t.completed_at IS NULL THEN t.sort_order END ASC,
+                  t.priority DESC, t.created_at ASC"
     ))?;
     collect(&mut statement, [scheduled_date], today)
 }
@@ -107,7 +112,9 @@ pub fn list_carried(connection: &Connection, today: &str) -> Result<Vec<Task>, A
     let mut statement = connection.prepare(&format!(
         "{SELECT_TASK}
          WHERE t.completed_at IS NULL AND t.scheduled_date < ?1
-         ORDER BY t.scheduled_date ASC, t.priority DESC, t.created_at ASC"
+         ORDER BY CASE WHEN t.sort_order IS NOT NULL THEN 0 ELSE 1 END ASC,
+                  t.sort_order ASC,
+                  t.scheduled_date ASC, t.priority DESC, t.created_at ASC"
     ))?;
     collect(&mut statement, [today], today)
 }
@@ -143,7 +150,9 @@ pub fn list_range(
     let mut statement = connection.prepare(&format!(
         "{SELECT_TASK}
          WHERE t.scheduled_date BETWEEN ?1 AND ?2
-         ORDER BY t.scheduled_date ASC, (t.completed_at IS NOT NULL) ASC, t.created_at ASC"
+         ORDER BY t.scheduled_date ASC, (t.completed_at IS NOT NULL) ASC,
+                  CASE WHEN t.completed_at IS NULL AND t.sort_order IS NOT NULL THEN 0 ELSE 1 END ASC,
+                  t.sort_order ASC, t.priority DESC, t.created_at ASC"
     ))?;
     collect(&mut statement, [start, end], today)
 }
@@ -231,11 +240,20 @@ pub fn create(
 
     let now = now_utc();
     let id = uuid::Uuid::now_v7().to_string();
+    // If this date already has a manual order, append the new task to it.
+    // Otherwise leave it NULL so the default priority order still applies.
+    let sort_order: Option<i64> = connection.query_row(
+        "SELECT MAX(sort_order) FROM tasks
+         WHERE scheduled_date = ?1 AND completed_at IS NULL",
+        [scheduled_date.as_str()],
+        |row| row.get(0),
+    )?;
+    let sort_order = sort_order.map(|value| value + 1);
     connection.execute(
         "INSERT INTO tasks
-            (id, title, scope_id, original_scheduled_date, scheduled_date, priority, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6, ?6)",
-        params![id, title, scope_id, scheduled_date, priority, now],
+            (id, title, scope_id, original_scheduled_date, scheduled_date, priority, sort_order, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6, ?7, ?7)",
+        params![id, title, scope_id, scheduled_date, priority, sort_order, now],
     )?;
     find_by_id(connection, &id, &today_local())?
         .ok_or_else(|| AppError::new("not_found", "Task not found after creation."))
@@ -265,12 +283,22 @@ pub fn update(
     ensure_scope(connection, scope_id)?;
     let priority = priority.clamp(0, 3);
 
+    let rescheduled = existing.scheduled_date != scheduled_date;
     connection.execute(
         "UPDATE tasks
          SET title = ?1, scope_id = ?2, scheduled_date = ?3, priority = ?4,
+             sort_order = CASE WHEN ?7 THEN NULL ELSE sort_order END,
              updated_at = ?5
          WHERE id = ?6",
-        params![title, scope_id, scheduled_date, priority, now_utc(), id],
+        params![
+            title,
+            scope_id,
+            scheduled_date,
+            priority,
+            now_utc(),
+            id,
+            rescheduled
+        ],
     )?;
 
     find_by_id(connection, id, &today_local())?
@@ -311,6 +339,29 @@ pub fn set_completed(connection: &Connection, id: &str, completed: bool) -> Resu
 
 pub fn delete(connection: &Connection, id: &str) -> Result<(), AppError> {
     connection.execute("DELETE FROM tasks WHERE id = ?1", [id])?;
+    Ok(())
+}
+
+pub fn reorder(connection: &mut Connection, ids: &[String]) -> Result<(), AppError> {
+    if ids.is_empty() {
+        return Err(AppError::new("validation", "No tasks to reorder."));
+    }
+    if ids.len() > 500 {
+        return Err(AppError::new(
+            "validation",
+            "Too many tasks in one reorder request.",
+        ));
+    }
+
+    let tx = connection.transaction()?;
+    let now = now_utc();
+    for (index, id) in ids.iter().enumerate() {
+        tx.execute(
+            "UPDATE tasks SET sort_order = ?1, updated_at = ?2 WHERE id = ?3",
+            params![index as i64, now, id],
+        )?;
+    }
+    tx.commit()?;
     Ok(())
 }
 
@@ -394,8 +445,9 @@ mod tests {
     #[test]
     fn create_and_complete_task() {
         let connection = connection();
-        let task = create(&connection, "Solve CSES", None, "2026-11-28", 0).expect("create");
-        assert_eq!(task.original_scheduled_date, "2026-11-28");
+        let today = crate::time::today_local();
+        let task = create(&connection, "Solve CSES", None, &today, 0).expect("create");
+        assert_eq!(task.original_scheduled_date, today);
         assert!(!task.carried);
 
         let done = set_completed(&connection, &task.id, true).expect("complete");
@@ -486,5 +538,43 @@ mod tests {
         assert_eq!(day.completed, 1);
         assert_eq!(day.pending, 1);
         assert_eq!(day.carried, 1);
+    }
+    #[test]
+    fn manual_reorder_controls_pending_order() {
+        let mut connection = connection();
+        let a = create(&connection, "A", None, "2026-11-28", 0).expect("a");
+        let b = create(&connection, "B", None, "2026-11-28", 0).expect("b");
+        let c = create(&connection, "C", None, "2026-11-28", 0).expect("c");
+
+        reorder(&mut connection, &[c.id.clone(), a.id.clone(), b.id.clone()]).expect("reorder");
+        let tasks = list_for_date(&connection, "2026-11-28", "2026-11-28").expect("list");
+        assert_eq!(
+            tasks
+                .iter()
+                .map(|task| task.title.as_str())
+                .collect::<Vec<_>>(),
+            vec!["C", "A", "B"]
+        );
+    }
+
+    #[test]
+    fn new_task_appends_to_manual_order_and_reschedule_resets_it() {
+        let mut connection = connection();
+        let a = create(&connection, "A", None, "2026-11-28", 0).expect("a");
+        let b = create(&connection, "B", None, "2026-11-28", 0).expect("b");
+        reorder(&mut connection, &[b.id.clone(), a.id.clone()]).expect("reorder");
+
+        create(&connection, "C", None, "2026-11-28", 0).expect("c");
+        let tasks = list_for_date(&connection, "2026-11-28", "2026-11-28").expect("list");
+        assert_eq!(
+            tasks
+                .iter()
+                .map(|task| task.title.as_str())
+                .collect::<Vec<_>>(),
+            vec!["B", "A", "C"]
+        );
+
+        let moved = update(&connection, &a.id, "A", None, "2026-11-29", 0).expect("move");
+        assert!(moved.sort_order.is_none());
     }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   CalendarDays,
@@ -12,6 +12,7 @@ import {
 import {
   createTask,
   deleteTask,
+  reorderTasks,
   setTaskCompleted,
   updateTask,
   type Scope,
@@ -52,6 +53,13 @@ export function TaskRow({
   onEdit,
   onDelete,
   carriedLabel,
+  canReorder = false,
+  dragging = false,
+  dragOver = false,
+  onDragStart,
+  onDragEnd,
+  onDragOver,
+  onDrop,
 }: {
   task: Task;
   busy?: boolean;
@@ -59,13 +67,64 @@ export function TaskRow({
   onEdit: () => void;
   onDelete: () => void;
   carriedLabel?: boolean;
+  canReorder?: boolean;
+  dragging?: boolean;
+  dragOver?: boolean;
+  onDragStart?: (event: DragEvent<HTMLDivElement>) => void;
+  onDragEnd?: () => void;
+  onDragOver?: (event: DragEvent<HTMLDivElement>) => void;
+  onDrop?: (event: DragEvent<HTMLDivElement>) => void;
 }) {
   const completed = Boolean(task.completedAt);
+  const clickTimer = useRef<number | null>(null);
+  const didDragRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      if (clickTimer.current) window.clearTimeout(clickTimer.current);
+    };
+  }, []);
+
+  const isControl = (target: EventTarget | null) =>
+    target instanceof HTMLElement &&
+    Boolean(target.closest("button, input, a, [role='checkbox']"));
+
   return (
     <div
+      draggable={canReorder}
+      onClick={(event) => {
+        if (busy || isControl(event.target) || didDragRef.current) return;
+        if (clickTimer.current) window.clearTimeout(clickTimer.current);
+        clickTimer.current = window.setTimeout(() => {
+          clickTimer.current = null;
+          onToggle();
+        }, 220);
+      }}
+      onDragStart={(event) => {
+        didDragRef.current = true;
+        onDragStart?.(event);
+      }}
+      onDragEnd={() => {
+        onDragEnd?.();
+        window.setTimeout(() => {
+          didDragRef.current = false;
+        }, 0);
+      }}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      onDoubleClick={(event) => {
+        if (isControl(event.target)) return;
+        if (clickTimer.current) {
+          window.clearTimeout(clickTimer.current);
+          clickTimer.current = null;
+        }
+        onEdit();
+      }}
       className={cn(
-        "group flex items-start gap-3 border-t border-line px-4 py-3 first:border-t-0",
+        "group flex cursor-pointer items-start gap-3 border-t border-line px-4 py-3 first:border-t-0",
         completed && "bg-surface-2/20",
+        dragging && "opacity-45",
+        dragOver && "bg-accent-soft/25 ring-1 ring-inset ring-accent/30",
       )}
     >
       <button
@@ -472,6 +531,7 @@ export function TaskSection({
   onDelete,
   completedLabel,
   busyId,
+  onReorder,
 }: {
   title: string;
   subtitle?: string;
@@ -483,8 +543,24 @@ export function TaskSection({
   onDelete: (task: Task) => void;
   completedLabel?: boolean;
   busyId?: string | null;
+  onReorder?: (ids: string[]) => void;
 }) {
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [overId, setOverId] = useState<string | null>(null);
+
   if (tasks.length === 0 && !empty) return null;
+
+  const drop = (targetId: string) => {
+    if (!onReorder || !dragId || dragId === targetId) return;
+    const from = tasks.findIndex((task) => task.id === dragId);
+    const to = tasks.findIndex((task) => task.id === targetId);
+    if (from < 0 || to < 0) return;
+    const next = [...tasks];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    onReorder(next.map((task) => task.id));
+  };
+
   return (
     <section className="overflow-hidden rounded-2xl border border-line bg-surface">
       <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
@@ -518,6 +594,31 @@ export function TaskSection({
             onEdit={() => onEdit(task)}
             onDelete={() => onDelete(task)}
             carriedLabel={completedLabel}
+            canReorder={Boolean(onReorder)}
+            dragging={dragId === task.id}
+            dragOver={overId === task.id && dragId !== task.id}
+            onDragStart={(event) => {
+              if (!onReorder) return;
+              event.dataTransfer.effectAllowed = "move";
+              event.dataTransfer.setData("text/plain", task.id);
+              setDragId(task.id);
+            }}
+            onDragEnd={() => {
+              setDragId(null);
+              setOverId(null);
+            }}
+            onDragOver={(event) => {
+              if (!onReorder || !dragId || dragId === task.id) return;
+              event.preventDefault();
+              event.dataTransfer.dropEffect = "move";
+              setOverId(task.id);
+            }}
+            onDrop={(event) => {
+              event.preventDefault();
+              drop(task.id);
+              setDragId(null);
+              setOverId(null);
+            }}
           />
         ))
       )}
@@ -560,7 +661,14 @@ export function useTaskMutations() {
     onSuccess: invalidate,
   });
 
-  return { toggle, add, invalidate };
+  const reorder = useMutation({
+    mutationFn: (ids: string[]) => reorderTasks(ids),
+    onSuccess: invalidate,
+    onError: (cause) =>
+      pushToast(cause instanceof Error ? cause.message : String(cause), "error"),
+  });
+
+  return { toggle, add, reorder, invalidate };
 }
 
 export function TaskEmptyState({ onFocus }: { onFocus: () => void }) {

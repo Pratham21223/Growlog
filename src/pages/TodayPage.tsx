@@ -35,7 +35,7 @@ export function TodayPage({ name }: { name: string }) {
 
   const todayQuery = useQuery({ queryKey: ["today"], queryFn: getToday });
   const scopesQuery = useQuery({ queryKey: ["scopes"], queryFn: listScopes });
-  const { toggle, add } = useTaskMutations();
+  const { toggle, add, reorder } = useTaskMutations();
 
   const payload = todayQuery.data;
   const todayDate = payload?.date ?? todayISO();
@@ -202,6 +202,7 @@ export function TodayPage({ name }: { name: string }) {
             onEdit={setEditing}
             onDelete={setDeleting}
             busyId={busyId}
+            onReorder={(ids) => reorder.mutate(ids)}
           />
 
           <TaskSection
@@ -217,6 +218,7 @@ export function TodayPage({ name }: { name: string }) {
             onEdit={setEditing}
             onDelete={setDeleting}
             busyId={busyId}
+            onReorder={(ids) => reorder.mutate(ids)}
           />
 
           {completedToday.length > 0 ? (

@@ -158,3 +158,12 @@ pub fn delete_task(state: State<'_, AppState>, id: String) -> Result<(), AppErro
         .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
     tasks::delete(&connection, &id)
 }
+
+#[tauri::command]
+pub fn reorder_tasks(state: State<'_, AppState>, ids: Vec<String>) -> Result<(), AppError> {
+    let mut connection = state
+        .db
+        .lock()
+        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+    tasks::reorder(&mut connection, &ids)
+}

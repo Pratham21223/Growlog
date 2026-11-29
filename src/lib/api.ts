@@ -53,6 +53,7 @@ export interface Task {
   completedOn: string | null;
   recurrenceRuleId: string | null;
   priority: number;
+  sortOrder: number | null;
   carryForwardDays: number;
   carried: boolean;
   createdAt: string;
@@ -269,6 +270,10 @@ export function setTaskCompleted(id: string, completed: boolean) {
 
 export function deleteTask(id: string) {
   return invoke<void>("delete_task", { id });
+}
+
+export function reorderTasks(ids: string[]) {
+  return invoke<void>("reorder_tasks", { ids });
 }
 
 export function getActivity() {

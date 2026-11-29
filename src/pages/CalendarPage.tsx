@@ -178,7 +178,7 @@ export function CalendarPage() {
   const composerRef = useRef<HTMLInputElement>(null);
 
   const scopesQuery = useQuery({ queryKey: ["scopes"], queryFn: listScopes });
-  const { toggle, add } = useTaskMutations();
+  const { toggle, add, reorder } = useTaskMutations();
 
   const weekStart = startOfWeek(selectedDate);
   const weekEnd = addDays(weekStart, 6);
@@ -403,6 +403,7 @@ export function CalendarPage() {
                 onEdit={setEditing}
                 onDelete={setDeleting}
                 busyId={busyId}
+                onReorder={(ids) => reorder.mutate(ids)}
               />
               {dayCompleted.length > 0 ? (
                 <TaskSection
