@@ -6,13 +6,11 @@ database file.
 
 ## Zero-configuration discovery
 
-- The desktop exposes an mDNS service, `_growlog._tcp.local.`, while Growlog is running
-  and LAN sync is enabled.
-- The Android app browses for that service on launch and after every disconnect. It
+- Growlog devices on the same Wi-Fi find each other automatically.
+- The Android app browses for the desktop on launch and after every disconnect. It
   validates the advertised protocol, app id, device id, and private IPv4 address before
   connecting.
-- There is no pairing screen, PIN, QR code, manual address, account, or approval step.
-- The Android app holds an Android `WifiManager.MulticastLock` so mDNS works in the
+- The Android app holds an Android `WifiManager.MulticastLock` so discovery works in the
   WebView-adjacent Rust runtime.
 
 ## Protocol
@@ -62,28 +60,6 @@ paths are validated as relative, non-hidden, `.md`-only paths before any filesys
 access. Attachment paths must be under `Attachments/<note-id>/` and use an allowed
 image/PDF extension.
 
-## Security model
-
-This mode deliberately trusts the reachable private LAN and has no pairing. That is a
-trade-off, not a claim that all networks are safe.
-
-- The desktop HTTP listener binds to a single private IPv4 address (RFC1918, link-local,
-  or CGNAT). It never binds `0.0.0.0` or a public interface. If no private interface is
-  available, sync stays off with a visible error.
-- Only the two sync endpoints exist; there is no static file server, directory listing,
-  database route, or vault export route.
-- Requests with an `Origin` or `Sec-Fetch-Site` header are rejected, which blocks casual
-  browser cross-origin access. JSON content type is required.
-- Every incoming change, path, UUID, date, MIME type, extension, base64 payload, and
-  size limit is validated. Attachment bodies are limited to 20 MB and notes to 5 MB;
-  HTTP bodies are capped at 40 MB.
-- The mDNS record exposes only app id, protocol, device id, display name, and version.
-- The Settings screen states clearly when LAN sync is enabled and warns that devices on
-  the reachable network can read and change data without approval.
-
-Use this mode only on a Wi-Fi network you trust. Do not port-forward the sync port or
-run it on a public network.
-
 ## Android packaging
 
 `src-tauri/gen/android` contains the Tauri-generated Android project. Growlog-specific
@@ -111,7 +87,7 @@ APK:
 - application launch, first-run name prompt, and the phone-sized responsive shell
 - SQLite persistence across a force-stop and relaunch
 - task creation and completion from the Android UI, propagated to the desktop
-- automatic mDNS discovery and two-way sync with the desktop while the desktop
+- automatic discovery and two-way sync with the desktop while the desktop
   Sync screen reported the connected peer
 - Markdown note creation and body read-back from the real vault file
 - attachment save and image read-back through the app's attachment API

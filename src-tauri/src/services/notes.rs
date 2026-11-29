@@ -32,6 +32,7 @@ pub struct NoteSummary {
     pub file_modified_at: Option<i64>,
     pub pinned: bool,
     pub last_viewed_at: Option<String>,
+    pub snippet: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -80,6 +81,7 @@ fn map_note(row: &rusqlite::Row<'_>) -> rusqlite::Result<NoteSummary> {
         file_modified_at: row.get(11)?,
         pinned: row.get::<_, i64>(12)? != 0,
         last_viewed_at: row.get(13)?,
+        snippet: row.get::<_, Option<String>>(14).ok().flatten(),
     })
 }
 
@@ -274,7 +276,10 @@ pub fn validate_note_relative_path(relative: &str) -> Result<String, AppError> {
         return Err(AppError::new("path", "Invalid Markdown note path."));
     }
     if trimmed.starts_with('/') || trimmed.contains(':') {
-        return Err(AppError::new("path", "Note paths must be relative to the vault."));
+        return Err(AppError::new(
+            "path",
+            "Note paths must be relative to the vault.",
+        ));
     }
     let path = Path::new(trimmed);
     let mut depth = 0usize;
@@ -291,10 +296,7 @@ pub fn validate_note_relative_path(relative: &str) -> Result<String, AppError> {
                 depth += 1;
             }
             _ => {
-                return Err(AppError::new(
-                    "path",
-                    "Note paths cannot escape the vault.",
-                ));
+                return Err(AppError::new("path", "Note paths cannot escape the vault."));
             }
         }
     }
@@ -302,7 +304,10 @@ pub fn validate_note_relative_path(relative: &str) -> Result<String, AppError> {
         return Err(AppError::new("path", "Invalid note folder depth."));
     }
     if path.extension().and_then(|value| value.to_str()) != Some("md") {
-        return Err(AppError::new("path", "Synchronized notes must be Markdown files."));
+        return Err(AppError::new(
+            "path",
+            "Synchronized notes must be Markdown files.",
+        ));
     }
     Ok(trimmed.replace('\\', "/"))
 }
@@ -455,7 +460,8 @@ pub fn list_notes(
         let mut statement = connection.prepare(
             "SELECT n.id, n.title, n.scope_id, s.name, s.color, s.icon,
                     n.file_path, n.state, n.created_at, n.updated_at, n.archived_at,
-                    n.file_modified_at, n.pinned, n.last_viewed_at
+                    n.file_modified_at, n.pinned, n.last_viewed_at,
+                    snippet(notes_fts, 2, char(1), char(2), ' … ', 18) AS snippet
              FROM notes_fts f
              JOIN notes n ON n.id = f.note_id
              LEFT JOIN scopes s ON s.id = n.scope_id
@@ -1297,6 +1303,12 @@ mod tests {
         let recent = list_recent(&connection, 5).expect("recent");
         assert_eq!(recent.len(), 1);
         assert_eq!(recent[0].scope_name.as_deref(), Some("CP"));
+
+        let matches = list_notes(&connection, Some("optimization"), None, false).expect("search");
+        assert_eq!(matches.len(), 1);
+        let snippet = matches[0].snippet.as_deref().unwrap_or("");
+        assert!(snippet.contains("optimization"));
+        assert!(snippet.contains('\u{1}'));
     }
 
     #[test]

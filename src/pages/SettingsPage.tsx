@@ -145,9 +145,7 @@ export function SettingsPage({
       queryClient.setQueryData(["sync-status"], status);
       void queryClient.invalidateQueries({ queryKey: ["sync-status"] });
       pushToast(
-        status.enabled
-          ? "LAN sync is on. Devices on this Wi-Fi can now find Growlog."
-          : "LAN sync is off.",
+        status.enabled ? "LAN sync enabled." : "LAN sync disabled.",
         status.enabled ? "success" : "info",
       );
     },

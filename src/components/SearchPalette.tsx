@@ -23,6 +23,7 @@ import {
 import { navigate } from "@/lib/router";
 import { formatFullDate } from "@/lib/dates";
 import { cn } from "@/lib/utils";
+import { SearchSnippet } from "@/components/SearchSnippet";
 
 type Result =
   | { kind: "task"; task: Task }
@@ -292,6 +293,11 @@ export function SearchPalette({
                         <span>·</span>
                         <span>updated {noteDate(note.updatedAt)}</span>
                       </div>
+                      {note.snippet ? (
+                        <div className="mt-1 line-clamp-2 text-[10.5px] leading-4 text-muted">
+                          <SearchSnippet text={note.snippet} />
+                        </div>
+                      ) : null}
                     </div>
                   </button>
                 );

@@ -380,10 +380,7 @@ pub async fn run_desktop(
         status.server_name = Some(info.name.clone());
         status.address = Some(address.to_string());
         status.port = Some(port);
-        status.message = format!(
-            "LAN sync ready on {}:{} · only reachable on this private network",
-            address, port
-        );
+        status.message = format!("LAN sync ready on {}:{}", address, port);
     });
     controller.emit_status(&app);
     tracing::info!(%address, port, "LAN sync server listening");

@@ -142,6 +142,7 @@ export interface NoteSummary {
   fileModifiedAt: number | null;
   pinned: boolean;
   lastViewedAt: string | null;
+  snippet: string | null;
 }
 
 export interface NoteDetail {

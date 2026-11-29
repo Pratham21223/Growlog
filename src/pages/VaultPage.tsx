@@ -15,6 +15,7 @@ import {
   Search,
   Trash2,
   Unlock,
+  Upload,
 } from "lucide-react";
 import {
   archiveNote,
@@ -31,7 +32,6 @@ import {
   saveAttachment,
   saveNote,
   type NoteSummary,
-  type Scope,
 } from "@/lib/api";
 import { navigate, useHashRoute } from "@/lib/router";
 import { isMobile } from "@/lib/platform";
@@ -42,7 +42,6 @@ import {
   Button,
   Dialog,
   EmptyState,
-  Field,
   Input,
   Spinner,
 } from "@/components/ui";
@@ -53,6 +52,8 @@ import {
 import { ScopeSelect } from "@/components/ScopeSelect";
 import { ScopeIcon } from "@/components/ScopeIcon";
 import { SelectMenu } from "@/components/SelectMenu";
+import { SearchSnippet } from "@/components/SearchSnippet";
+import { ImportNotesDialog } from "@/components/ImportNotesDialog";
 
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -147,6 +148,11 @@ function NoteRow({
             </>
           ) : null}
         </div>
+        {note.snippet ? (
+          <div className="mt-1 line-clamp-2 text-[10.5px] leading-4 text-muted">
+            <SearchSnippet text={note.snippet} />
+          </div>
+        ) : null}
       </div>
       <button
         type="button"
@@ -204,112 +210,16 @@ function NoteGroup({
   );
 }
 
-function CreateNoteDialog({
-  open,
-  onClose,
-  scopes,
-  defaultScope,
-}: {
-  open: boolean;
-  onClose: () => void;
-  scopes: Scope[];
-  defaultScope: string;
-}) {
-  const [title, setTitle] = useState("");
-  const [scopeId, setScopeId] = useState(defaultScope);
-  const [error, setError] = useState<string | null>(null);
-  const queryClient = useQueryClient();
-  const { pushToast } = useToast();
-
-  useEffect(() => {
-    if (!open) return;
-    setTitle("");
-    setScopeId(defaultScope === "all" || defaultScope === "unscoped" ? "" : defaultScope);
-    setError(null);
-  }, [defaultScope, open]);
-
-  const mutation = useMutation({
-    mutationFn: () => createNote({ title, scopeId: scopeId || null }),
-    onSuccess: (note) => {
-      void queryClient.invalidateQueries({ queryKey: ["notes"] });
-      pushToast("Note created.", "success");
-      onClose();
-      navigate("vault", { note: note.id });
-    },
-    onError: (cause) => setError(errorMessage(cause)),
-  });
-
-  return (
-    <Dialog
-      open={open}
-      onClose={onClose}
-      title="New note"
-      description="A real Markdown file is created in your vault immediately."
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            variant="primary"
-            type="submit"
-            form="new-note-form"
-            loading={mutation.isPending}
-          >
-            Create note
-          </Button>
-        </>
-      }
-    >
-      <form
-        id="new-note-form"
-        className="flex flex-col gap-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!title.trim()) {
-            setError("Title is required.");
-            return;
-          }
-          mutation.mutate();
-        }}
-      >
-        <Field label="Title">
-          <Input
-            value={title}
-            onChange={(event) => setTitle(event.target.value)}
-            placeholder="e.g. Convex Hull Trick"
-            maxLength={200}
-            autoFocus
-            required
-          />
-        </Field>
-        <Field label="Scope">
-          <ScopeSelect
-            scopes={scopes}
-            value={scopeId}
-            onChange={setScopeId}
-            ariaLabel="Note scope"
-          />
-        </Field>
-        {error ? (
-          <p className="rounded-xl border border-danger/25 bg-danger/5 px-3 py-2 text-xs text-danger">
-            {error}
-          </p>
-        ) : null}
-      </form>
-    </Dialog>
-  );
-}
-
 function VaultListPage() {
   const { query } = useHashRoute();
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [scopeFilter, setScopeFilter] = useState(query.get("scope") ?? "all");
   const [includeArchived, setIncludeArchived] = useState(false);
-  const [createOpen, setCreateOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const queryClient = useQueryClient();
+  const { pushToast } = useToast();
   const reconciled = useRef(false);
 
   useEffect(() => {
@@ -383,6 +293,18 @@ function VaultListPage() {
   }, [filteredNotes]);
 
   const pinMutation = useNotePin();
+  const targetScope =
+    scopeFilter !== "all" && scopeFilter !== "unscoped" ? scopeFilter : null;
+  const createMutation = useMutation({
+    mutationFn: () =>
+      createNote({ title: "Untitled note", scopeId: targetScope }),
+    onSuccess: (note) => {
+      void queryClient.invalidateQueries({ queryKey: ["notes"] });
+      void queryClient.invalidateQueries({ queryKey: ["scopes"] });
+      navigate("vault", { note: note.id });
+    },
+    onError: (cause) => pushToast(errorMessage(cause), "error"),
+  });
   const openNote = (id: string) => {
     void queryClient.invalidateQueries({ queryKey: ["notes"] });
     navigate("vault", { note: id });
@@ -402,10 +324,20 @@ function VaultListPage() {
             What you learn, kept close
           </h1>
         </div>
-        <Button variant="primary" onClick={() => setCreateOpen(true)}>
-          <FilePlus2 className="h-4 w-4" />
-          New note
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" onClick={() => setImportOpen(true)}>
+            <Upload className="h-4 w-4" />
+            Import .md
+          </Button>
+          <Button
+            variant="primary"
+            onClick={() => createMutation.mutate()}
+            loading={createMutation.isPending}
+          >
+            <FilePlus2 className="h-4 w-4" />
+            New note
+          </Button>
+        </div>
       </header>
 
       <div className="flex flex-col gap-3 rounded-2xl border border-line bg-surface p-3 sm:flex-row sm:items-center">
@@ -475,7 +407,11 @@ function VaultListPage() {
           }
           action={
             !search ? (
-              <Button variant="primary" onClick={() => setCreateOpen(true)}>
+              <Button
+                variant="primary"
+                onClick={() => createMutation.mutate()}
+                loading={createMutation.isPending}
+              >
                 <FilePlus2 className="h-4 w-4" />
                 Create a note
               </Button>
@@ -530,9 +466,9 @@ function VaultListPage() {
         {filteredNotes.length} notes
       </p>
 
-      <CreateNoteDialog
-        open={createOpen}
-        onClose={() => setCreateOpen(false)}
+      <ImportNotesDialog
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
         scopes={scopes}
         defaultScope={scopeFilter}
       />

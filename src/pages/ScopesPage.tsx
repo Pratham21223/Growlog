@@ -1,15 +1,19 @@
-import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
   FolderPlus,
+  FolderOpen,
   Boxes,
   Pencil,
   Plus,
   Trash2,
 } from "lucide-react";
 import { listScopes, type Scope } from "@/lib/api";
+import { importFolderAsScope } from "@/lib/markdownImport";
 import { navigate } from "@/lib/router";
+import { errorMessage } from "@/lib/utils";
+import { useToast } from "@/lib/toast";
 import { Badge, Button, EmptyState, Spinner } from "@/components/ui";
 import { ScopeIcon } from "@/components/ScopeIcon";
 import {
@@ -91,9 +95,51 @@ function ScopeCard({
 
 export function ScopesPage() {
   const query = useQuery({ queryKey: ["scopes"], queryFn: listScopes });
+  const queryClient = useQueryClient();
+  const { pushToast } = useToast();
+  const folderInputRef = useRef<HTMLInputElement>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Scope | null>(null);
   const [deleting, setDeleting] = useState<Scope | null>(null);
+
+  useEffect(() => {
+    folderInputRef.current?.setAttribute("webkitdirectory", "");
+    folderInputRef.current?.setAttribute("directory", "");
+  }, []);
+
+  const folderMutation = useMutation({
+    mutationFn: async (files: File[]) => {
+      const markdown = files.filter((file) => /\.md$/i.test(file.name));
+      if (markdown.length === 0) {
+        throw new Error("That folder does not contain any .md files.");
+      }
+      const firstPath =
+        (markdown[0] as File & { webkitRelativePath?: string })
+          .webkitRelativePath ?? "";
+      const folderName =
+        firstPath.split("/")[0] || "Imported notes";
+      const payload = await Promise.all(
+        markdown.map(async (file) => ({
+          name: file.name,
+          text: await file.text(),
+        })),
+      );
+      return importFolderAsScope(payload, folderName);
+    },
+    onSuccess: ({ scope, imported }) => {
+      void queryClient.invalidateQueries({ queryKey: ["scopes"] });
+      void queryClient.invalidateQueries({ queryKey: ["notes"] });
+      void queryClient.invalidateQueries({ queryKey: ["today"] });
+      pushToast(
+        `Imported ${imported} Markdown ${
+          imported === 1 ? "file" : "files"
+        } into “${scope.name}”.`,
+        "success",
+      );
+      navigate("vault", { scope: scope.id });
+    },
+    onError: (cause) => pushToast(errorMessage(cause), "error"),
+  });
 
   const openCreate = () => {
     setEditing(null);
@@ -115,10 +161,32 @@ export function ScopesPage() {
             Areas of work and learning
           </h1>
         </div>
-        <Button variant="primary" onClick={openCreate}>
-          <Plus className="h-4 w-4" />
-          New scope
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={folderInputRef}
+            type="file"
+            multiple
+            accept=".md,text/markdown"
+            className="hidden"
+            onChange={(event) => {
+              const files = Array.from(event.target.files ?? []);
+              event.target.value = "";
+              if (files.length > 0) folderMutation.mutate(files);
+            }}
+          />
+          <Button
+            variant="secondary"
+            onClick={() => folderInputRef.current?.click()}
+            loading={folderMutation.isPending}
+          >
+            <FolderOpen className="h-4 w-4" />
+            Import folder
+          </Button>
+          <Button variant="primary" onClick={openCreate}>
+            <Plus className="h-4 w-4" />
+            New scope
+          </Button>
+        </div>
       </header>
 
       {query.isLoading ? (

@@ -18,7 +18,7 @@
 - **Keep knowledge** — An editor over real `.md` files, organized by scope, with images, pins, and **Ctrl+K** search.
 - **Stay close** — a pinnable desktop sticky note and **Ctrl+Alt+G** to bring Growlog forward.
 - **Make it yours** — light, dark, and automatic themes.
-- **Sync on your Wi-Fi** — desktop and Android discover each other automatically over mDNS. No pairing, account, code, or IP address. Local-first changes queue while offline and merge when the devices reconnect.
+- **Sync on your Wi-Fi** — desktop and Android discover each other automatically. Local-first changes queue while offline and merge when the devices reconnect.
 
 ## Screenshots
 
