@@ -1,10 +1,10 @@
 import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
 import "@/styles/globals.css";
-import { StrictMode, useRef, useState, type DragEvent } from "react";
+import { StrictMode, useEffect, useRef, useState, type DragEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Maximize2, Trash2, X } from "lucide-react";
+import { Check, Maximize2, Moon, Sun, Trash2, X } from "lucide-react";
 import {
   deleteTask,
   getToday,
@@ -14,10 +14,11 @@ import {
   showMainWindow,
   type Task,
 } from "@/lib/api";
-import { ThemeProvider } from "@/lib/theme";
+import { ThemeProvider, useTheme } from "@/lib/theme";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { initFontScale } from "@/lib/appearance";
 import { fromISODate, todayISO } from "@/lib/dates";
+import { listenForTaskChanges, notifyTasksChanged } from "@/lib/sync";
 import { cn } from "@/lib/utils";
 
 initFontScale();
@@ -30,6 +31,7 @@ const queryClient = new QueryClient({
 
 function StickyNote() {
   const client = useQueryClient();
+  const { theme, setTheme } = useTheme();
   const didDragRef = useRef(false);
   const [dragId, setDragId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
@@ -58,7 +60,18 @@ function StickyNote() {
     void client.invalidateQueries({ queryKey: ["tasks"] });
     void client.invalidateQueries({ queryKey: ["calendar"] });
     void client.invalidateQueries({ queryKey: ["activity"] });
+    notifyTasksChanged("sticky");
   };
+
+  useEffect(() => {
+    const listener = listenForTaskChanges((source) => {
+      if (source === "sticky") return;
+      void client.invalidateQueries({ queryKey: ["today"] });
+    });
+    return () => {
+      void listener.then((dispose) => dispose());
+    };
+  }, [client]);
 
   const toggle = useMutation({
     mutationFn: (task: Task) => setTaskCompleted(task.id, !task.completedAt),
@@ -112,6 +125,19 @@ function StickyNote() {
           </div>
         </div>
         <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+            aria-label={theme === "dark" ? "Use light theme" : "Use dark theme"}
+            title={theme === "dark" ? "Use light theme" : "Use dark theme"}
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-faint transition hover:bg-surface-2 hover:text-ink"
+          >
+            {theme === "dark" ? (
+              <Sun className="h-3.5 w-3.5" />
+            ) : (
+              <Moon className="h-3.5 w-3.5" />
+            )}
+          </button>
           <button
             type="button"
             onClick={() => void showMainWindow().catch(() => undefined)}

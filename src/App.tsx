@@ -18,6 +18,7 @@ import { navigate, useHashRoute, type PageKey } from "@/lib/router";
 import { ThemeProvider, useTheme } from "@/lib/theme";
 import { ToastProvider, useToast } from "@/lib/toast";
 import { todayISO } from "@/lib/dates";
+import { listenForTaskChanges, notifyTasksChanged } from "@/lib/sync";
 import { cn } from "@/lib/utils";
 import { TodayPage } from "@/pages/TodayPage";
 import { CalendarPage } from "@/pages/CalendarPage";
@@ -295,6 +296,7 @@ function Shell() {
           for (const key of ["today", "calendar", "activity", "recurrence"]) {
             void queryClient.invalidateQueries({ queryKey: [key] });
           }
+          notifyTasksChanged("main");
         })
         .catch(() => {
           // The app still works if a schedule refresh fails; the next focus or
@@ -316,10 +318,17 @@ function Shell() {
         void queryClient.invalidateQueries({ queryKey: [key] });
       }
     });
+    const taskListener = listenForTaskChanges((source) => {
+      if (source === "main") return;
+      for (const key of ["today", "tasks", "calendar", "activity", "scopes"]) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
+    });
     return () => {
       window.removeEventListener("focus", onFocus);
       window.clearInterval(timer);
       void captureListener.then((dispose) => dispose());
+      void taskListener.then((dispose) => dispose());
     };
   }, [queryClient]);
 

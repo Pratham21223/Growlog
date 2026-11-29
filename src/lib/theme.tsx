@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import { setSetting } from "@/lib/api";
+import { emit, listen } from "@tauri-apps/api/event";
 
 export type Theme = "light" | "dark";
 
@@ -49,6 +50,26 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const setTheme = useCallback((next: Theme) => {
     setThemeState(next);
+    void emit("growlog:theme-changed", next).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let unlisten: (() => void) | undefined;
+    void listen<Theme>("growlog:theme-changed", (event) => {
+      if (event.payload === "light" || event.payload === "dark") {
+        setThemeState(event.payload);
+      }
+    })
+      .then((dispose) => {
+        if (active) unlisten = dispose;
+        else dispose();
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+      unlisten?.();
+    };
   }, []);
 
   const value = useMemo(() => ({ theme, setTheme }), [theme, setTheme]);

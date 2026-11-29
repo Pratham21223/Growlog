@@ -23,6 +23,7 @@ import { Button, Dialog, Field, Input } from "@/components/ui";
 import { ScopeSelect } from "@/components/ScopeSelect";
 import { PrioritySelect } from "@/components/PrioritySelect";
 import { PRIORITY_COLORS, PRIORITY_LABELS } from "@/lib/priorities";
+import { notifyTasksChanged } from "@/lib/sync";
 import { cn } from "@/lib/utils";
 
 function formatShortDate(value: string) {
@@ -316,6 +317,7 @@ export function TaskEditDialog({
       void queryClient.invalidateQueries({ queryKey: ["calendar"] });
       void queryClient.invalidateQueries({ queryKey: ["activity"] });
       void queryClient.invalidateQueries({ queryKey: ["scopes"] });
+      notifyTasksChanged("main");
       pushToast("Task updated.", "success");
       onClose();
     },
@@ -438,6 +440,7 @@ export function DeleteTaskDialog({
       void queryClient.invalidateQueries({ queryKey: ["calendar"] });
       void queryClient.invalidateQueries({ queryKey: ["activity"] });
       void queryClient.invalidateQueries({ queryKey: ["scopes"] });
+      notifyTasksChanged("main");
       pushToast("Task deleted.", "success");
       onClose();
     },
@@ -636,6 +639,7 @@ export function useTaskMutations() {
     void queryClient.invalidateQueries({ queryKey: ["calendar"] });
     void queryClient.invalidateQueries({ queryKey: ["activity"] });
     void queryClient.invalidateQueries({ queryKey: ["scopes"] });
+    notifyTasksChanged("main");
   };
 
   const toggle = useMutation({
