@@ -17,6 +17,7 @@ import {
   TaskSection,
   useTaskMutations,
 } from "@/components/TaskViews";
+import { DayIdeas } from "@/components/DayIdeas";
 import { formatLongDate } from "@/lib/utils";
 import { fromISODate, todayISO } from "@/lib/dates";
 import { greetingFor, thoughtFor } from "@/lib/quotes";
@@ -235,6 +236,8 @@ export function TodayPage({ name }: { name: string }) {
           ) : null}
         </>
       )}
+
+      <DayIdeas date={todayDate} title="Today's Notes" mode="touched" />
 
       <TaskEditDialog
         open={Boolean(editing)}

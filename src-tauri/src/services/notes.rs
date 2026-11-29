@@ -552,6 +552,26 @@ pub fn list_created_on(connection: &Connection, day: &str) -> Result<Vec<NoteSum
     Ok(notes)
 }
 
+/// Notes created or updated during the local calendar day.
+pub fn list_touched_on(connection: &Connection, day: &str) -> Result<Vec<NoteSummary>, AppError> {
+    let (start, end) = local_day_bounds(day)?;
+    let mut statement = connection.prepare(&format!(
+        "{SELECT_NOTE}
+         WHERE n.state != 'missing'
+           AND (
+             (n.created_at >= ?1 AND n.created_at < ?2)
+             OR (n.updated_at >= ?1 AND n.updated_at < ?2)
+           )
+         ORDER BY n.updated_at DESC"
+    ))?;
+    let rows = statement.query_map(params![start, end], map_note)?;
+    let mut notes = Vec::new();
+    for row in rows {
+        notes.push(row?);
+    }
+    Ok(notes)
+}
+
 pub fn read_note(
     connection: &Connection,
     vault_path: &Path,

@@ -1,6 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
-import { listNotesCreatedOn, type NoteSummary } from "@/lib/api";
+import {
+  listNotesCreatedOn,
+  listNotesTouchedOn,
+  type NoteSummary,
+} from "@/lib/api";
 import { navigate } from "@/lib/router";
 import { isToday } from "@/lib/dates";
 import { Spinner } from "@/components/ui";
@@ -14,7 +18,13 @@ function formatCreatedTime(value: string) {
   }).format(date);
 }
 
-function NoteRow({ note }: { note: NoteSummary }) {
+function NoteRow({
+  note,
+  mode,
+}: {
+  note: NoteSummary;
+  mode: "created" | "touched";
+}) {
   return (
     <button
       type="button"
@@ -36,7 +46,12 @@ function NoteRow({ note }: { note: NoteSummary }) {
             />
             {note.scopeName ?? "Default"}
           </span>
-          <span>Created {formatCreatedTime(note.createdAt)}</span>
+          <span>
+            {mode === "touched" ? "Updated" : "Created"}{" "}
+            {formatCreatedTime(
+              mode === "touched" ? note.updatedAt : note.createdAt,
+            )}
+          </span>
         </div>
       </div>
       <ChevronRight className="h-3.5 w-3.5 shrink-0 text-faint transition group-hover:translate-x-0.5 group-hover:text-ink" />
@@ -47,13 +62,18 @@ function NoteRow({ note }: { note: NoteSummary }) {
 export function DayIdeas({
   date,
   title,
+  mode = "created",
 }: {
   date: string;
   title?: string;
+  mode?: "created" | "touched";
 }) {
   const query = useQuery({
-    queryKey: ["notes", "created-on", date],
-    queryFn: () => listNotesCreatedOn(date),
+    queryKey: ["notes", mode === "touched" ? "touched-on" : "created-on", date],
+    queryFn: () =>
+      mode === "touched"
+        ? listNotesTouchedOn(date)
+        : listNotesCreatedOn(date),
   });
   const notes = query.data ?? [];
   const heading = title ?? (isToday(date) ? "Today's Ideas" : "Ideas");
@@ -79,12 +99,18 @@ export function DayIdeas({
         </p>
       ) : notes.length === 0 ? (
         <p className="px-4 py-3 text-[11px] text-faint">
-          {isToday(date)
-            ? "No notes created today yet. New notes will appear here."
-            : "No notes created on this day."}
+          {mode === "touched"
+            ? isToday(date)
+              ? "No notes created or updated today yet."
+              : "No notes touched on this day."
+            : isToday(date)
+              ? "No notes created today yet. New notes will appear here."
+              : "No notes created on this day."}
         </p>
       ) : (
-        notes.map((note) => <NoteRow key={note.id} note={note} />)
+        notes.map((note) => (
+          <NoteRow key={note.id} note={note} mode={mode} />
+        ))
       )}
     </section>
   );

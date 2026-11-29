@@ -1,11 +1,15 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rusqlite::OptionalExtension;
+use rusqlite::{OptionalExtension, params};
+use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
+use walkdir::WalkDir;
 
+use crate::db::repositories::scopes as scope_repo;
 use crate::error::AppError;
 use crate::services::notes;
+use crate::services::scopes::{self as scope_service, ScopeInput};
 use crate::state::AppState;
 
 const MAX_MARKDOWN_BYTES: u64 = 5 * 1024 * 1024;
@@ -18,6 +22,185 @@ fn is_markdown_path(path: &Path) -> bool {
             .as_deref(),
         Some("md" | "markdown")
     )
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderImportResult {
+    pub scope: scope_repo::Scope,
+    pub imported: usize,
+    pub skipped: usize,
+}
+
+fn frontmatter_title(frontmatter: Option<&str>) -> Option<String> {
+    let frontmatter = frontmatter?;
+    let line = frontmatter
+        .lines()
+        .find(|line| line.trim_start().starts_with("title:"))?;
+    let raw = line.trim_start().strip_prefix("title:")?.trim();
+    let title = if raw.starts_with('"') && raw.ends_with('"') {
+        serde_json::from_str::<String>(raw).unwrap_or_else(|_| raw.to_string())
+    } else if raw.starts_with('\'') && raw.ends_with('\'') {
+        raw.trim_matches('\'').to_string()
+    } else {
+        raw.to_string()
+    };
+    let title = title.trim();
+    (!title.is_empty()).then(|| title.chars().take(200).collect())
+}
+
+fn title_from_markdown_path(path: &Path) -> String {
+    let title = path
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("Imported note")
+        .replace(['-', '_'], " ");
+    let title = title.trim();
+    if title.is_empty() {
+        "Imported note".to_string()
+    } else {
+        title.chars().take(200).collect()
+    }
+}
+
+fn import_markdown_folder_inner(
+    connection: &rusqlite::Connection,
+    vault_path: &Path,
+    folder: &Path,
+) -> Result<FolderImportResult, AppError> {
+    let folder = folder
+        .canonicalize()
+        .map_err(|error| AppError::io("Cannot open the selected folder", error))?;
+    if !folder.is_dir() {
+        return Err(AppError::new(
+            "validation",
+            "The selected path is not a folder.",
+        ));
+    }
+
+    let mut files = Vec::new();
+    let mut skipped = 0usize;
+    for entry in WalkDir::new(&folder)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|entry| {
+            entry.depth() == 0 || !entry.file_name().to_string_lossy().starts_with('.')
+        })
+    {
+        let Ok(entry) = entry else {
+            skipped += 1;
+            continue;
+        };
+        if !entry.file_type().is_file() || !is_markdown_path(entry.path()) {
+            continue;
+        }
+        let too_large = entry
+            .metadata()
+            .map(|metadata| metadata.len() > MAX_MARKDOWN_BYTES)
+            .unwrap_or(true);
+        if too_large {
+            skipped += 1;
+            continue;
+        }
+        files.push(entry.into_path());
+    }
+    files.sort();
+
+    if files.is_empty() {
+        return Err(AppError::new(
+            "validation",
+            "That folder does not contain any Markdown files.",
+        ));
+    }
+
+    let folder_name = folder
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("Notes")
+        .trim()
+        .chars()
+        .take(60)
+        .collect::<String>();
+    let folder_name = if folder_name.is_empty() {
+        "Notes".to_string()
+    } else {
+        folder_name
+    };
+
+    let existing = scope_repo::list(connection)?
+        .into_iter()
+        .find(|scope| scope.name.eq_ignore_ascii_case(&folder_name));
+    let scope = match existing {
+        Some(scope) => scope,
+        None => {
+            let description = format!("Markdown notes from {}", folder.display());
+            scope_service::create(
+                connection,
+                vault_path,
+                ScopeInput {
+                    name: folder_name,
+                    description: Some(description.chars().take(500).collect()),
+                    color: None,
+                    icon: None,
+                },
+            )?
+        }
+    };
+
+    let mut imported = 0usize;
+    for path in files {
+        let content = match fs::read_to_string(&path) {
+            Ok(content) => content,
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "could not read Markdown file");
+                skipped += 1;
+                continue;
+            }
+        };
+        let (frontmatter, body) = notes::split_frontmatter(&content);
+        let title =
+            frontmatter_title(frontmatter).unwrap_or_else(|| title_from_markdown_path(&path));
+        let already_exists: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM notes
+             WHERE scope_id = ?1 AND title = ?2 AND state != 'missing'",
+            params![scope.id, title],
+            |row| row.get(0),
+        )?;
+        if already_exists > 0 {
+            skipped += 1;
+            continue;
+        }
+        match notes::create_note(connection, vault_path, &title, Some(&scope.id), Some(body)) {
+            Ok(_) => imported += 1,
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "could not import Markdown file");
+                skipped += 1;
+            }
+        }
+    }
+
+    Ok(FolderImportResult {
+        scope,
+        imported,
+        skipped,
+    })
+}
+
+#[tauri::command]
+pub fn import_markdown_folder(
+    state: tauri::State<'_, AppState>,
+    path: String,
+) -> Result<FolderImportResult, AppError> {
+    let vault_path = state
+        .vault_path
+        .read()
+        .map_err(|_| AppError::new("vault_lock", "The vault path lock is poisoned."))?
+        .clone();
+    let connection = state
+        .db
+        .lock()
+        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+    import_markdown_folder_inner(&connection, &vault_path, Path::new(&path))
 }
 
 fn normalize_relative(path: &Path) -> String {
@@ -65,7 +248,10 @@ fn import_markdown_file(
         .canonicalize()
         .map_err(|error| AppError::io("Cannot open the selected Markdown file", error))?;
     if !source.is_file() {
-        return Err(AppError::new("validation", "The selected path is not a file."));
+        return Err(AppError::new(
+            "validation",
+            "The selected path is not a file.",
+        ));
     }
     if !is_markdown_path(&source) {
         return Err(AppError::new(
@@ -214,5 +400,18 @@ mod tests {
         assert!(is_markdown_path(Path::new("note.md")));
         assert!(is_markdown_path(Path::new("note.MARKDOWN")));
         assert!(!is_markdown_path(Path::new("note.txt")));
+    }
+
+    #[test]
+    fn frontmatter_titles_are_parsed() {
+        assert_eq!(
+            frontmatter_title(Some("title: \"Convex Hull Trick\"")),
+            Some("Convex Hull Trick".to_string())
+        );
+        assert_eq!(
+            frontmatter_title(Some("title: Plain title")),
+            Some("Plain title".to_string())
+        );
+        assert_eq!(frontmatter_title(Some("tags: notes")), None);
     }
 }

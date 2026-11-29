@@ -111,7 +111,9 @@ pub fn run() {
         })
         .collect();
 
-    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init());
 
     #[cfg(desktop)]
     let builder = builder.plugin(
@@ -132,9 +134,13 @@ pub fn run() {
                     } else {
                         PathBuf::from(&cwd).join(path)
                     };
-                    if path.extension().and_then(|value| value.to_str()).is_some_and(|ext| {
-                        matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown")
-                    }) {
+                    if path
+                        .extension()
+                        .and_then(|value| value.to_str())
+                        .is_some_and(|ext| {
+                            matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown")
+                        })
+                    {
                         paths.push(path);
                     }
                 }
@@ -301,6 +307,7 @@ pub fn run() {
             commands::sync::list_sync_conflicts,
             commands::sync::clear_sync_conflicts,
             commands::open::take_pending_open_note,
+            commands::open::import_markdown_folder,
             commands::windows::show_capture,
             commands::windows::hide_capture,
             commands::windows::show_main,
@@ -337,6 +344,7 @@ pub fn run() {
             commands::capture::capture_note,
             commands::notes::list_recent_notes,
             commands::notes::list_notes_created_on,
+            commands::notes::list_notes_touched_on,
             commands::notes::download_note_markdown,
             commands::notes::list_note_scopes,
             commands::notes::list_notes,

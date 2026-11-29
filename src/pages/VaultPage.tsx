@@ -561,6 +561,8 @@ function NoteEditorPage({ id }: { id: string }) {
     onSuccess: (detail, input) => {
       queryClient.setQueryData(["notes", "detail", input.noteId], detail);
       void queryClient.invalidateQueries({ queryKey: ["notes", "list"] });
+      void queryClient.invalidateQueries({ queryKey: ["notes", "created-on"] });
+      void queryClient.invalidateQueries({ queryKey: ["notes", "touched-on"] });
       void queryClient.invalidateQueries({ queryKey: ["today"] });
       if (input.noteId !== currentNoteIdRef.current) return;
 
@@ -658,6 +660,8 @@ function NoteEditorPage({ id }: { id: string }) {
         .then((detail) => {
           queryClient.setQueryData(["notes", "detail", id], detail);
           void queryClient.invalidateQueries({ queryKey: ["notes", "list"] });
+          void queryClient.invalidateQueries({ queryKey: ["notes", "created-on"] });
+          void queryClient.invalidateQueries({ queryKey: ["notes", "touched-on"] });
           void queryClient.invalidateQueries({ queryKey: ["today"] });
         })
         .catch((cause) => {

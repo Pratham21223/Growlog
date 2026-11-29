@@ -1,4 +1,4 @@
-import { createNote, createScope, listScopes, type Scope } from "@/lib/api";
+import { createNote } from "@/lib/api";
 
 export interface MarkdownPayload {
   name: string;
@@ -53,23 +53,4 @@ export async function importMarkdownFiles(
     imported += 1;
   }
   return imported;
-}
-
-export async function importFolderAsScope(
-  files: MarkdownPayload[],
-  folderName: string,
-): Promise<{ scope: Scope; imported: number }> {
-  const scopes = await listScopes();
-  const name = folderName.trim().slice(0, 60) || "Imported notes";
-  let scope = scopes.find(
-    (candidate) => candidate.name.toLowerCase() === name.toLowerCase(),
-  );
-  if (!scope) {
-    scope = await createScope({
-      name,
-      description: `Imported from the folder “${name}”.`,
-    });
-  }
-  const imported = await importMarkdownFiles(files, scope.id);
-  return { scope, imported };
 }

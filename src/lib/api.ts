@@ -345,6 +345,20 @@ export function listNotesCreatedOn(date: string) {
   return invoke<NoteSummary[]>("list_notes_created_on", { date });
 }
 
+export function listNotesTouchedOn(date: string) {
+  return invoke<NoteSummary[]>("list_notes_touched_on", { date });
+}
+
+export interface FolderImportResult {
+  scope: Scope;
+  imported: number;
+  skipped: number;
+}
+
+export function importMarkdownFolder(path: string) {
+  return invoke<FolderImportResult>("import_markdown_folder", { path });
+}
+
 export function listNotes(input: {
   search?: string;
   scopeId?: string | null;
