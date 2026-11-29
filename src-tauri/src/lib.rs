@@ -31,15 +31,27 @@ fn show_main(app: &tauri::AppHandle) {
 
 fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Open Growlog", true, None::<&str>)?;
+    let new_window = MenuItem::with_id(app, "new", "New window", true, None::<&str>)?;
+    let sticky = MenuItem::with_id(app, "sticky", "Show sticky note", true, None::<&str>)?;
     let quick = MenuItem::with_id(app, "quick", "Quick note", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Growlog", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &quick, &quit])?;
+    let menu = Menu::with_items(app, &[&show, &new_window, &sticky, &quick, &quit])?;
 
     let mut builder = TrayIconBuilder::with_id("growlog")
         .menu(&menu)
         .tooltip("Growlog · track what you do")
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => show_main(app),
+            "new" => {
+                if let Err(error) = commands::windows::open_app_window(app.clone()) {
+                    tracing::warn!("tray new window failed: {error}");
+                }
+            }
+            "sticky" => {
+                if let Err(error) = commands::windows::show_sticky_window(app, true) {
+                    tracing::warn!("tray sticky note failed: {error}");
+                }
+            }
             "quick" => {
                 if let Err(error) = commands::windows::show_capture_window(app) {
                     tracing::warn!("tray quick note failed: {error}");
@@ -107,11 +119,8 @@ pub fn run() {
                 match window.label() {
                     "main" if TRAY_READY.load(Ordering::Relaxed) => {
                         api.prevent_close();
-                        if let Err(error) =
-                            commands::windows::collapse_to_sticky(window.app_handle())
-                        {
-                            tracing::warn!("could not collapse to sticky note: {error}");
-                            let _ = window.hide();
+                        if let Err(error) = window.hide() {
+                            tracing::warn!("could not hide main window: {error}");
                         }
                     }
                     "main" => window.app_handle().exit(0),
@@ -126,16 +135,6 @@ pub fn run() {
                     }
                     _ => {}
                 }
-            }
-
-            if let WindowEvent::Resized(_) = event
-                && window.label() == "main"
-                && window.is_visible().unwrap_or(false)
-                && window.is_minimized().unwrap_or(false)
-                && TRAY_READY.load(Ordering::Relaxed)
-                && let Err(error) = commands::windows::collapse_to_sticky(window.app_handle())
-            {
-                tracing::warn!("could not collapse minimized window to sticky note: {error}");
             }
         })
         .setup(|app| {
@@ -194,19 +193,31 @@ pub fn run() {
 
             commands::windows::ensure_sticky_kwin_rule(app.handle());
 
-            if let Err(error) = setup_tray(app.handle()) {
-                tracing::warn!("system tray unavailable: {error}");
-            }
+            let tray_ready = match setup_tray(app.handle()) {
+                Ok(()) => true,
+                Err(error) => {
+                    tracing::warn!("system tray unavailable: {error}");
+                    false
+                }
+            };
 
-            if std::env::args().any(|argument| argument == "--hidden")
-                && let Some(window) = app.get_webview_window("main")
-            {
-                if TRAY_READY.load(Ordering::Relaxed) {
-                    let _ = window.hide();
-                } else {
-                    // Without a tray icon a hidden window would be unreachable.
-                    let _ = window.show();
-                    let _ = window.set_focus();
+            // The main window starts hidden. Growlog launches as a desktop
+            // sticky note; users open the full app from the tray, hotkey, or
+            // the sticky note itself.
+            if let Some(main) = app.get_webview_window("main") {
+                let _ = main.hide();
+            }
+            if let Err(error) = commands::windows::show_sticky_window(app.handle(), false) {
+                tracing::warn!("could not show sticky note on startup: {error}");
+                if let Some(main) = app.get_webview_window("main") {
+                    let _ = main.show();
+                    let _ = main.set_focus();
+                }
+            } else if !tray_ready {
+                // Without a tray the sticky note has no quit or restore path;
+                // keep the main window reachable.
+                if let Some(main) = app.get_webview_window("main") {
+                    let _ = main.show();
                 }
             }
 
@@ -218,6 +229,7 @@ pub fn run() {
             commands::windows::show_capture,
             commands::windows::hide_capture,
             commands::windows::show_main,
+            commands::windows::open_app_window,
             commands::windows::collapse_to_sticky_note,
             commands::windows::hide_sticky_note,
             commands::windows::get_sticky_pinned,

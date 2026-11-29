@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use tauri::{Emitter, Manager, PhysicalPosition};
+use tauri::{Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
 
 use crate::db::repositories::settings as settings_repo;
 use crate::state::AppState;
@@ -279,7 +279,7 @@ pub fn show_capture_window(app: &tauri::AppHandle) -> Result<(), AppError> {
     Ok(())
 }
 
-pub fn show_sticky_window(app: &tauri::AppHandle) -> Result<(), AppError> {
+pub fn show_sticky_window(app: &tauri::AppHandle, focus: bool) -> Result<(), AppError> {
     let window = app
         .get_webview_window("sticky")
         .ok_or_else(|| AppError::new("window", "The sticky note window is not available."))?;
@@ -339,17 +339,13 @@ pub fn show_sticky_window(app: &tauri::AppHandle) -> Result<(), AppError> {
         );
     }
 
-    window.set_focus()?;
+    if focus {
+        window.set_focus()?;
+    }
     Ok(())
 }
 
 pub fn show_main_window(app: &tauri::AppHandle) -> Result<(), AppError> {
-    if let Some(sticky) = app.get_webview_window("sticky") {
-        if sticky.is_visible().unwrap_or(false) {
-            save_sticky_state(app);
-        }
-        let _ = sticky.hide();
-    }
     let window = app
         .get_webview_window("main")
         .ok_or_else(|| AppError::new("window", "The main window is not available."))?;
@@ -360,10 +356,61 @@ pub fn show_main_window(app: &tauri::AppHandle) -> Result<(), AppError> {
 }
 
 pub fn collapse_to_sticky(app: &tauri::AppHandle) -> Result<(), AppError> {
-    show_sticky_window(app)?;
+    show_sticky_window(app, true)?;
     if let Some(main) = app.get_webview_window("main") {
         main.hide()?;
     }
+    Ok(())
+}
+
+/// Opens another full Growlog window. All windows share the same backend and
+/// database; each one is an independent app surface.
+#[tauri::command]
+pub fn open_app_window(app: tauri::AppHandle) -> Result<(), AppError> {
+    let mut index = 2;
+    let label = loop {
+        let candidate = format!("window-{index}");
+        if app.get_webview_window(&candidate).is_none() {
+            break candidate;
+        }
+        index += 1;
+    };
+
+    let existing = app
+        .webview_windows()
+        .keys()
+        .filter(|label| label.starts_with("window-"))
+        .count();
+    let offset = (existing % 6) as f64 * 24.0;
+    let mut builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
+        .title("Growlog")
+        .inner_size(1280.0, 820.0)
+        .min_inner_size(1000.0, 680.0)
+        .decorations(false)
+        .transparent(true)
+        .visible(true);
+
+    if let Some(monitor) = app.primary_monitor().ok().flatten() {
+        let scale = monitor.scale_factor();
+        let area = monitor.work_area();
+        let width = 1280.0 * scale;
+        let height = 820.0 * scale;
+        let margin = 16.0 * scale;
+        let base_x = area.position.x as f64 + (area.size.width as f64 - width) / 2.0;
+        let base_y = area.position.y as f64 + (area.size.height as f64 - height) / 2.0;
+        let max_x = area.position.x as f64 + area.size.width as f64 - width - margin;
+        let max_y = area.position.y as f64 + area.size.height as f64 - height - margin;
+        let x = (base_x + offset * scale)
+            .max(area.position.x as f64 + margin)
+            .min(max_x);
+        let y = (base_y + offset * scale)
+            .max(area.position.y as f64 + margin)
+            .min(max_y);
+        builder = builder.position(x / scale, y / scale);
+    }
+
+    let window = builder.build()?;
+    window.set_focus()?;
     Ok(())
 }
 

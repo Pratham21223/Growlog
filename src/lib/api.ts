@@ -220,6 +220,10 @@ export function showMainWindow() {
   return invoke<void>("show_main");
 }
 
+export function openAppWindow() {
+  return invoke<void>("open_app_window");
+}
+
 export function collapseToSticky() {
   return invoke<void>("collapse_to_sticky_note");
 }

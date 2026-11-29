@@ -6,10 +6,11 @@ import {
   Minus,
   PanelLeftClose,
   PanelLeftOpen,
+  Plus,
   X,
 } from "lucide-react";
+import { openAppWindow } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { collapseToSticky } from "@/lib/api";
 
 export function WindowBar({
   sidebarOpen,
@@ -20,6 +21,7 @@ export function WindowBar({
 }) {
   const [maximized, setMaximized] = useState(false);
   const appWindow = getCurrentWindow();
+  const isPrimary = appWindow.label === "main";
 
   useEffect(() => {
     document.documentElement.classList.toggle("window-maximized", maximized);
@@ -45,12 +47,10 @@ export function WindowBar({
 
   const controls = [
     {
-      label: "Minimize to sticky note",
+      label: "Minimize",
       icon: Minus,
       onClick: () =>
-        void collapseToSticky().catch(() =>
-          appWindow.minimize().catch(() => undefined),
-        ),
+        void appWindow.minimize().catch(() => undefined),
       danger: false,
     },
     {
@@ -66,12 +66,9 @@ export function WindowBar({
       danger: false,
     },
     {
-      label: "Close to sticky note",
+      label: isPrimary ? "Hide Growlog to tray" : "Close window",
       icon: X,
-      onClick: () =>
-        void collapseToSticky().catch(() =>
-          appWindow.close().catch(() => undefined),
-        ),
+      onClick: () => void appWindow.close().catch(() => undefined),
       danger: true,
     },
   ];
@@ -102,6 +99,15 @@ export function WindowBar({
           ) : (
             <PanelLeftOpen className="h-3.5 w-3.5" />
           )}
+        </button>
+        <button
+          type="button"
+          onClick={() => void openAppWindow().catch(() => undefined)}
+          aria-label="New window"
+          title="New window"
+          className="flex h-7 w-7 items-center justify-center rounded-lg text-faint transition hover:bg-surface-2 hover:text-ink"
+        >
+          <Plus className="h-3.5 w-3.5" />
         </button>
         <span
           data-tauri-drag-region

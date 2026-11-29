@@ -52,6 +52,7 @@ import {
 import { ScopeSelect } from "@/components/ScopeSelect";
 import { ScopeIcon } from "@/components/ScopeIcon";
 import { SelectMenu } from "@/components/SelectMenu";
+import { NoteScrollRail } from "@/components/NoteScrollRail";
 
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -554,6 +555,10 @@ function NoteEditorPage({ id }: { id: string }) {
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(true);
   const editorRef = useRef<WysiwygEditorHandle>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const noteBodyRef = useRef<HTMLDivElement>(null);
+  const scrollSaveTimerRef = useRef<number | null>(null);
+  const scrollRestoredRef = useRef(false);
   const latestRef = useRef({ title: "", body: "", modifiedAt, dirty, saving });
   const dirtyRef = useRef(dirty);
   const currentNoteIdRef = useRef(id);
@@ -575,6 +580,53 @@ function NoteEditorPage({ id }: { id: string }) {
 
   useEffect(() => {
     setEditing(true);
+  }, [id]);
+
+  // Remember where reading stopped in each note and restore it on return.
+  useEffect(() => {
+    const scroll = scrollRef.current;
+    if (!scroll) return;
+
+    const key = `growlog-note-scroll:${id}`;
+    const stored = Number(localStorage.getItem(key) ?? "0");
+    const saved = Number.isFinite(stored) && stored > 0 ? stored : 0;
+    let attempts = 0;
+    let restoreTimer = 0;
+
+    scrollRestoredRef.current = false;
+    const restore = () => {
+      const max = Math.max(0, scroll.scrollHeight - scroll.clientHeight);
+      if (saved > 0 && max < saved && attempts < 30) {
+        attempts += 1;
+        restoreTimer = window.setTimeout(restore, 50);
+        return;
+      }
+      scroll.scrollTop = Math.min(saved, max);
+      scrollRestoredRef.current = true;
+    };
+    restoreTimer = window.setTimeout(restore, 40);
+
+    const onScroll = () => {
+      if (!scrollRestoredRef.current) return;
+      if (scrollSaveTimerRef.current) {
+        window.clearTimeout(scrollSaveTimerRef.current);
+      }
+      scrollSaveTimerRef.current = window.setTimeout(() => {
+        localStorage.setItem(key, String(Math.round(scroll.scrollTop)));
+      }, 120);
+    };
+    scroll.addEventListener("scroll", onScroll, { passive: true });
+
+    return () => {
+      window.clearTimeout(restoreTimer);
+      if (scrollSaveTimerRef.current) {
+        window.clearTimeout(scrollSaveTimerRef.current);
+      }
+      scroll.removeEventListener("scroll", onScroll);
+      if (scrollRestoredRef.current) {
+        localStorage.setItem(key, String(Math.round(scroll.scrollTop)));
+      }
+    };
   }, [id]);
 
   useEffect(() => {
@@ -917,8 +969,12 @@ function NoteEditorPage({ id }: { id: string }) {
         </div>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-[920px] flex-col px-6 pb-20 pt-4 lg:px-8 lg:pt-5">
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={scrollRef}
+          className="vault-scroll h-full min-h-0 overflow-y-auto"
+        >
+          <div className="mx-auto flex w-full max-w-[920px] flex-col px-6 pb-20 pt-4 lg:px-8 lg:pt-5">
           {conflict ? (
             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-warning/30 bg-warning/5 px-3 py-2 text-xs text-warning">
               <AlertTriangle className="h-4 w-4" />
@@ -1028,7 +1084,7 @@ function NoteEditorPage({ id }: { id: string }) {
 
           <hr className="mt-5 border-0 border-t border-line/70" />
 
-          <div className="mt-6">
+          <div className="mt-6" ref={noteBodyRef}>
             <WysiwygEditor
                 ref={editorRef}
                 defaultValue={body}
@@ -1053,8 +1109,10 @@ function NoteEditorPage({ id }: { id: string }) {
           </div>
         </div>
       </div>
+      <NoteScrollRail scrollRef={scrollRef} contentRef={noteBodyRef} />
+    </div>
 
-      <Dialog
+    <Dialog
         open={deleteOpen}
         onClose={() => setDeleteOpen(false)}
         title="Move note to trash?"

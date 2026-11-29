@@ -326,7 +326,7 @@ export function TaskEditDialog({
       void queryClient.invalidateQueries({ queryKey: ["calendar"] });
       void queryClient.invalidateQueries({ queryKey: ["activity"] });
       void queryClient.invalidateQueries({ queryKey: ["scopes"] });
-      notifyTasksChanged("main");
+      notifyTasksChanged();
       pushToast("Task updated.", "success");
       onClose();
     },
@@ -449,7 +449,7 @@ export function DeleteTaskDialog({
       void queryClient.invalidateQueries({ queryKey: ["calendar"] });
       void queryClient.invalidateQueries({ queryKey: ["activity"] });
       void queryClient.invalidateQueries({ queryKey: ["scopes"] });
-      notifyTasksChanged("main");
+      notifyTasksChanged();
       pushToast("Task deleted.", "success");
       onClose();
     },
@@ -648,7 +648,7 @@ export function useTaskMutations() {
     void queryClient.invalidateQueries({ queryKey: ["calendar"] });
     void queryClient.invalidateQueries({ queryKey: ["activity"] });
     void queryClient.invalidateQueries({ queryKey: ["scopes"] });
-    notifyTasksChanged("main");
+    notifyTasksChanged();
   };
 
   const toggle = useMutation({

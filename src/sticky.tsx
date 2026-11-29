@@ -20,7 +20,7 @@ import { ThemeProvider } from "@/lib/theme";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { initFontScale } from "@/lib/appearance";
 import { fromISODate, todayISO } from "@/lib/dates";
-import { listenForTaskChanges, notifyTasksChanged } from "@/lib/sync";
+import { isCurrentWindow, listenForTaskChanges, notifyTasksChanged } from "@/lib/sync";
 import { cn } from "@/lib/utils";
 
 initFontScale();
@@ -79,12 +79,12 @@ function StickyNote() {
     void client.invalidateQueries({ queryKey: ["tasks"] });
     void client.invalidateQueries({ queryKey: ["calendar"] });
     void client.invalidateQueries({ queryKey: ["activity"] });
-    notifyTasksChanged("sticky");
+    notifyTasksChanged();
   };
 
   useEffect(() => {
     const listener = listenForTaskChanges((source) => {
-      if (source === "sticky") return;
+      if (isCurrentWindow(source)) return;
       void client.invalidateQueries({ queryKey: ["today"] });
     });
     return () => {
