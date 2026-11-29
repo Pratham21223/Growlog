@@ -18,23 +18,18 @@ import {
   clearSyncConflicts,
   createBackup,
   deleteBackup,
-  getPairingStatus,
   getSettings,
   getSyncStatus,
   listBackups,
   listSyncConflicts,
-  pairWithDesktop,
-  regeneratePairingKey,
   restartApp,
   restoreBackup,
   setAutostart,
   setLanSyncEnabled,
-  setPairingRequired,
   setVaultPath,
   showCaptureWindow,
   syncNow,
   type BackupInfo,
-  type PairingStatus,
   type SyncStatus,
 } from "@/lib/api";
 import { isMobile } from "@/lib/platform";
@@ -97,7 +92,6 @@ export function SettingsPage({
   const [vaultPath, setVaultPathValue] = useState("");
   const [searchShortcut, setSearchShortcutState] = useState(getSearchShortcut);
   const [confirmVault, setConfirmVault] = useState(false);
-  const [pairingPin, setPairingPin] = useState("");
   const [restoreTarget, setRestoreTarget] = useState<BackupInfo | null>(null);
   const [deleteBackupTarget, setDeleteBackupTarget] =
     useState<BackupInfo | null>(null);
@@ -116,11 +110,6 @@ export function SettingsPage({
     queryKey: ["sync-status"],
     queryFn: getSyncStatus,
     refetchInterval: 4_000,
-    retry: 0,
-  });
-  const pairingQuery = useQuery({
-    queryKey: ["pairing-status"],
-    queryFn: getPairingStatus,
     retry: 0,
   });
   const conflictsQuery = useQuery({
@@ -186,36 +175,6 @@ export function SettingsPage({
     },
     onError: (cause) => pushToast(errorMessage(cause), "error"),
   });
-  const pairingToggleMutation = useMutation({
-    mutationFn: (required: boolean) => setPairingRequired(required),
-    onSuccess: (status: PairingStatus) => {
-      queryClient.setQueryData(["pairing-status"], status);
-      pushToast(
-        status.required ? "Pairing key required." : "Pairing key disabled.",
-        "success",
-      );
-    },
-    onError: (cause) => pushToast(errorMessage(cause), "error"),
-  });
-  const regenerateKeyMutation = useMutation({
-    mutationFn: regeneratePairingKey,
-    onSuccess: (status: PairingStatus) => {
-      queryClient.setQueryData(["pairing-status"], status);
-      pushToast("Pairing key regenerated.", "success");
-    },
-    onError: (cause) => pushToast(errorMessage(cause), "error"),
-  });
-  const pairMutation = useMutation({
-    mutationFn: () => pairWithDesktop(pairingPin),
-    onSuccess: (desktop) => {
-      setPairingPin("");
-      void queryClient.invalidateQueries({ queryKey: ["pairing-status"] });
-      void queryClient.invalidateQueries({ queryKey: ["sync-status"] });
-      pushToast(`Paired with ${desktop}.`, "success");
-    },
-    onError: (cause) => pushToast(errorMessage(cause), "error"),
-  });
-
   const autostartMutation = useMutation({
     mutationFn: (enabled: boolean) => setAutostart(enabled),
     onSuccess: (enabled) => {
@@ -422,69 +381,6 @@ export function SettingsPage({
                     ? `Last synchronized ${formatBackupDate(syncQuery.data.lastSyncedAt)}`
                     : "Not synchronized yet"}
                 </p>
-              </div>
-            ) : null}
-
-            {!isMobile && pairingQuery.data ? (
-              <div className="border-t border-line px-5 py-3">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-xs font-medium text-ink">Pairing key</span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    loading={pairingToggleMutation.isPending}
-                    onClick={() =>
-                      pairingToggleMutation.mutate(!pairingQuery.data?.required)
-                    }
-                  >
-                    {pairingQuery.data.required ? "Disable" : "Require"}
-                  </Button>
-                </div>
-                {pairingQuery.data.required ? (
-                  <div className="mt-2 flex items-center gap-2">
-                    <span className="font-mono text-lg font-semibold tracking-[0.3em] text-ink">
-                      {pairingQuery.data.pin ?? "----"}
-                    </span>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      loading={regenerateKeyMutation.isPending}
-                      onClick={() => regenerateKeyMutation.mutate()}
-                    >
-                      New key
-                    </Button>
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-
-            {isMobile ? (
-              <div className="border-t border-line px-5 py-3">
-                <div className="flex items-center gap-2">
-                  <Input
-                    value={pairingPin}
-                    onChange={(event) =>
-                      setPairingPin(event.target.value.replace(/\D/g, "").slice(0, 4))
-                    }
-                    inputMode="numeric"
-                    maxLength={4}
-                    placeholder="4-digit key"
-                    aria-label="Pairing key"
-                    className="h-9 w-32 text-center font-mono tracking-[0.3em]"
-                  />
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={pairingPin.length !== 4}
-                    loading={pairMutation.isPending}
-                    onClick={() => pairMutation.mutate()}
-                  >
-                    Pair
-                  </Button>
-                </div>
-                {pairingQuery.data && pairingQuery.data.pairedDevices > 0 ? (
-                  <p className="mt-1.5 text-[10px] text-faint">Paired</p>
-                ) : null}
               </div>
             ) : null}
 

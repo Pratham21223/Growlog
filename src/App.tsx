@@ -42,7 +42,6 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { SearchPalette } from "@/components/SearchPalette";
 import { NamePrompt } from "@/components/NamePrompt";
 import { WindowBar } from "@/components/WindowBar";
-import { SyncIndicator } from "@/components/SyncIndicator";
 import { isMobile } from "@/lib/platform";
 
 const CalendarPage = lazy(() =>
@@ -485,7 +484,6 @@ function Shell() {
               <span className="text-[13px] font-semibold tracking-tight text-ink">
                 Growlog
               </span>
-              <SyncIndicator compact className="ml-auto" />
             </div>
           </div>
         ) : (

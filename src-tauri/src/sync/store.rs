@@ -6,7 +6,6 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
 use crate::db::repositories::scopes as scope_repo;
-use crate::db::repositories::settings as settings_repo;
 use crate::domain::scope as scope_domain;
 use crate::error::AppError;
 use crate::services::notes as note_service;
@@ -234,73 +233,6 @@ pub fn list_conflicts(
 
 pub fn clear_conflicts(connection: &Connection) -> Result<usize, AppError> {
     Ok(connection.execute("DELETE FROM sync_conflicts", [])?)
-}
-
-pub fn pairing_required(connection: &Connection) -> bool {
-    settings_repo::get(connection, "lan_pairing_required")
-        .ok()
-        .flatten()
-        .is_some_and(|value| value == "1" || value == "true")
-}
-
-pub fn pairing_pin(connection: &Connection) -> Option<String> {
-    settings_repo::get(connection, "lan_pairing_pin")
-        .ok()
-        .flatten()
-        .filter(|pin| pin.len() == 4 && pin.chars().all(|character| character.is_ascii_digit()))
-}
-
-pub fn set_pairing_pin(connection: &Connection, pin: &str) -> Result<(), AppError> {
-    if pin.len() != 4 || !pin.chars().all(|character| character.is_ascii_digit()) {
-        return Err(AppError::new(
-            "validation",
-            "The pairing key must contain exactly four digits.",
-        ));
-    }
-    settings_repo::set(connection, "lan_pairing_pin", pin)
-}
-
-pub fn set_pairing_required(connection: &Connection, required: bool) -> Result<(), AppError> {
-    settings_repo::set(
-        connection,
-        "lan_pairing_required",
-        if required { "1" } else { "0" },
-    )
-}
-
-pub fn peer_token(connection: &Connection, device_id: &str) -> Result<Option<String>, AppError> {
-    meta_get(connection, &format!("pair_token:{device_id}"))
-}
-
-pub fn set_peer_token(
-    connection: &Connection,
-    device_id: &str,
-    token: &str,
-) -> Result<(), AppError> {
-    meta_set(connection, &format!("pair_token:{device_id}"), token)
-}
-
-pub fn paired_device_count(connection: &Connection) -> i64 {
-    connection
-        .query_row(
-            "SELECT COUNT(*) FROM sync_meta WHERE key LIKE 'pair_token:%'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap_or(0)
-}
-
-pub fn random_pairing_pin() -> String {
-    let value = uuid::Uuid::now_v7().as_u128() % 10_000;
-    format!("{value:04}")
-}
-
-pub fn random_pairing_token() -> String {
-    format!(
-        "{}{}",
-        uuid::Uuid::now_v7().simple(),
-        uuid::Uuid::now_v7().simple()
-    )
 }
 
 pub fn peer_state(connection: &Connection, peer_id: &str) -> Result<(i64, i64), AppError> {

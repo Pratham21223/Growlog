@@ -10,8 +10,7 @@ use crate::error::AppError;
 use crate::state::AppState;
 
 use super::protocol::{
-    PAIR_PATH, PROTOCOL_VERSION, PairRequest, PairResponse, PeerInfo, SERVICE_TYPE, SYNC_PATH,
-    SyncRequest, SyncResponse,
+    PROTOCOL_VERSION, PeerInfo, SERVICE_TYPE, SYNC_PATH, SyncRequest, SyncResponse,
 };
 use super::{SYNC_UPDATED_EVENT, SyncController, store};
 
@@ -156,7 +155,6 @@ async fn sync_once(
                 },
                 since: pull,
                 changes,
-                pairing_token: store::peer_token(&connection, &server.device_id)?,
             },
             scanned,
             pull,
@@ -203,12 +201,6 @@ async fn sync_once(
     if !response.status().is_success() {
         let status = response.status();
         let body = response.text().await.unwrap_or_default();
-        if status == reqwest::StatusCode::UNAUTHORIZED {
-            return Err(AppError::new(
-                "pairing",
-                "Pairing is required. Open Settings to enter the desktop key.",
-            ));
-        }
         return Err(AppError::new(
             "network",
             format!(
@@ -367,109 +359,6 @@ async fn wait(stop: &mut watch::Receiver<bool>, seconds: u64) {
     }
 }
 
-/// Pair this installation with a desktop using a four-digit key. The resulting
-/// token is stored locally and sent on subsequent sync requests, so the key is
-/// only needed once.
-pub async fn pair_with_pin(app: &AppHandle, pin: &str) -> Result<String, AppError> {
-    if pin.len() != 4 || !pin.chars().all(|character| character.is_ascii_digit()) {
-        return Err(AppError::new(
-            "validation",
-            "The pairing key must contain exactly four digits.",
-        ));
-    }
-    let (local_device, local_name, app_version, platform) = {
-        let state = app
-            .try_state::<AppState>()
-            .ok_or_else(|| AppError::new("state", "Application state is unavailable."))?;
-        let connection = state
-            .db
-            .lock()
-            .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
-        (
-            store::device_id(&connection)?,
-            device_name(),
-            app.package_info().version.to_string(),
-            std::env::consts::OS.to_string(),
-        )
-    };
-    let discovery = tokio::task::spawn_blocking(|| discover(Duration::from_secs(3)))
-        .await
-        .map_err(|error| AppError::new("discovery", error.to_string()))??;
-    let servers: Vec<_> = discovery
-        .into_iter()
-        .filter(|server| server.device_id != local_device)
-        .collect();
-    if servers.is_empty() {
-        return Err(AppError::new(
-            "offline",
-            "No other Growlog device was found on this Wi-Fi network.",
-        ));
-    }
-    let http = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .connect_timeout(Duration::from_secs(5))
-        .build()
-        .map_err(|error| AppError::new("network", error.to_string()))?;
-    let mut last_error = "The pairing key was rejected.".to_string();
-    let mut paired = Vec::new();
-    for server in servers {
-        let url = format!("http://{}:{}{}", server.address, server.port, PAIR_PATH);
-        let response = http
-            .post(&url)
-            .json(&PairRequest {
-                protocol: PROTOCOL_VERSION,
-                client: PeerInfo {
-                    device_id: local_device.clone(),
-                    name: local_name.clone(),
-                    app_version: app_version.clone(),
-                    platform: platform.clone(),
-                },
-                pin: pin.to_string(),
-            })
-            .send()
-            .await;
-        let response = match response {
-            Ok(response) => response,
-            Err(error) => {
-                last_error = format!("Could not reach {}: {error}", server.name);
-                continue;
-            }
-        };
-        if !response.status().is_success() {
-            last_error = response
-                .text()
-                .await
-                .unwrap_or_else(|_| "The pairing key was rejected.".to_string());
-            continue;
-        }
-        let response: PairResponse = response
-            .json()
-            .await
-            .map_err(|error| AppError::new("protocol", format!("Invalid pairing response: {error}")))?;
-        if response.protocol != PROTOCOL_VERSION {
-            return Err(AppError::new(
-                "protocol",
-                "The desktop is running an incompatible Growlog protocol.",
-            ));
-        }
-        let state = app
-            .try_state::<AppState>()
-            .ok_or_else(|| AppError::new("state", "Application state is unavailable."))?;
-        let connection = state
-            .db
-            .lock()
-            .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
-        store::set_peer_token(&connection, &response.server.device_id, &response.token)?;
-        store::record_peer_state(&connection, &response.server.device_id, &response.server.name, 0, 0)?;
-        paired.push(response.server.name);
-    }
-    if paired.is_empty() {
-        Err(AppError::new("pairing", last_error))
-    } else {
-        Ok(paired.join(", "))
-    }
-}
-
 pub async fn run_client(app: AppHandle, mut stop: watch::Receiver<bool>) {
     let mobile = cfg!(mobile);
     let controller = match app.try_state::<AppState>() {
@@ -479,10 +368,7 @@ pub async fn run_client(app: AppHandle, mut stop: watch::Receiver<bool>) {
     let http = match reqwest::Client::builder()
         .timeout(Duration::from_secs(45))
         .connect_timeout(Duration::from_secs(6))
-        .user_agent(format!(
-            "Growlog/{} (LAN sync)",
-            app.package_info().version
-        ))
+        .user_agent(format!("Growlog/{} (LAN sync)", app.package_info().version))
         .build()
     {
         Ok(client) => client,
@@ -582,8 +468,8 @@ pub async fn run_client(app: AppHandle, mut stop: watch::Receiver<bool>) {
             if mobile {
                 controller.update_status(|status| {
                     status.state = "offline".to_string();
-                    status.message = "No other Growlog device is online on this Wi-Fi network."
-                        .to_string();
+                    status.message =
+                        "No other Growlog device is online on this Wi-Fi network.".to_string();
                     status.peer_name = None;
                 });
                 controller.emit_status(&app);
@@ -623,23 +509,15 @@ pub async fn run_client(app: AppHandle, mut stop: watch::Receiver<bool>) {
                     .as_ref()
                     .map(|error| error.message.clone())
                     .unwrap_or_else(|| "Could not reach a Growlog device.".to_string());
-                let pairing = last_error
+                status.state = if last_error
                     .as_ref()
-                    .is_some_and(|error| error.code == "pairing");
-                status.state = if pairing
-                    || last_error
-                        .as_ref()
-                        .is_some_and(|error| error.code == "protocol")
+                    .is_some_and(|error| error.code == "protocol")
                 {
                     "error".to_string()
                 } else {
                     "offline".to_string()
                 };
-                status.message = if pairing {
-                    "Pairing required. Open Settings to enter the desktop key.".to_string()
-                } else {
-                    format!("Waiting for Growlog on your Wi-Fi… ({error})")
-                };
+                status.message = format!("Waiting for Growlog on your Wi-Fi… ({error})");
                 status.peer_name = None;
             });
             controller.emit_status(&app);
