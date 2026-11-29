@@ -169,3 +169,36 @@ html.window-maximized .window-frame {
   border-color: transparent;
   box-shadow: none;
 }
+
+/* Android/phone layout: the shared shell becomes edge-to-edge and inputs use
+   a 16px minimum so the WebView does not zoom when a field is focused. */
+@media (max-width: 767px) {
+  html,
+  body {
+    overscroll-behavior: none;
+  }
+
+  body {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .window-shell {
+    padding: 0;
+  }
+
+  .window-frame {
+    border-radius: 0;
+    border-color: transparent;
+    box-shadow: none;
+  }
+
+  input,
+  textarea,
+  select {
+    font-size: 16px;
+  }
+
+  .vault-note-editor .milkdown {
+    min-height: 50vh;
+  }
+}

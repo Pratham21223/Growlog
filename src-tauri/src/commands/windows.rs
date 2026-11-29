@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use tauri::{Emitter, Manager, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
+#[cfg(desktop)]
+use tauri::{PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Emitter, Manager};
 
 use crate::db::repositories::settings as settings_repo;
 use crate::state::AppState;
@@ -232,6 +234,7 @@ fn sticky_saved_position(app: &tauri::AppHandle) -> Option<(i32, i32)> {
     Some((x, y))
 }
 
+#[cfg(desktop)]
 fn save_sticky_position(app: &tauri::AppHandle) -> Result<(), AppError> {
     let window = app
         .get_webview_window("sticky")
@@ -261,11 +264,15 @@ fn save_sticky_position(app: &tauri::AppHandle) -> Result<(), AppError> {
 }
 
 pub fn save_sticky_state(app: &tauri::AppHandle) {
+    #[cfg(desktop)]
     if let Err(error) = save_sticky_position(app) {
         tracing::debug!("could not save sticky note position: {error}");
     }
+    #[cfg(mobile)]
+    let _ = app;
 }
 
+#[cfg(desktop)]
 pub fn show_capture_window(app: &tauri::AppHandle) -> Result<(), AppError> {
     let window = app
         .get_webview_window("capture")
@@ -279,6 +286,7 @@ pub fn show_capture_window(app: &tauri::AppHandle) -> Result<(), AppError> {
     Ok(())
 }
 
+#[cfg(desktop)]
 pub fn show_sticky_window(app: &tauri::AppHandle, focus: bool) -> Result<(), AppError> {
     let window = app
         .get_webview_window("sticky")
@@ -345,6 +353,7 @@ pub fn show_sticky_window(app: &tauri::AppHandle, focus: bool) -> Result<(), App
     Ok(())
 }
 
+#[cfg(desktop)]
 pub fn show_main_window(app: &tauri::AppHandle) -> Result<(), AppError> {
     let window = app
         .get_webview_window("main")
@@ -355,6 +364,62 @@ pub fn show_main_window(app: &tauri::AppHandle) -> Result<(), AppError> {
     Ok(())
 }
 
+#[cfg(mobile)]
+pub fn show_main_window(app: &tauri::AppHandle) -> Result<(), AppError> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| AppError::new("window", "The main window is not available."))?;
+    window.show()?;
+    window.set_focus()?;
+    Ok(())
+}
+
+#[cfg(mobile)]
+pub fn show_capture_window(_app: &tauri::AppHandle) -> Result<(), AppError> {
+    Err(AppError::new(
+        "unsupported",
+        "Quick-note windows are desktop-only. Use Vault on Android.",
+    ))
+}
+
+#[cfg(mobile)]
+pub fn show_sticky_window(_app: &tauri::AppHandle, _focus: bool) -> Result<(), AppError> {
+    Err(AppError::new(
+        "unsupported",
+        "Sticky notes are desktop-only.",
+    ))
+}
+
+#[cfg(mobile)]
+pub fn collapse_to_sticky(_app: &tauri::AppHandle) -> Result<(), AppError> {
+    Err(AppError::new(
+        "unsupported",
+        "Sticky notes are desktop-only.",
+    ))
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub fn open_app_window(_app: tauri::AppHandle) -> Result<(), AppError> {
+    Err(AppError::new(
+        "unsupported",
+        "Multiple windows are desktop-only.",
+    ))
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub fn hide_capture(_app: tauri::AppHandle) -> Result<(), AppError> {
+    Err(AppError::new("unsupported", "The quick-note window is desktop-only."))
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub fn hide_sticky_note(_app: tauri::AppHandle) -> Result<(), AppError> {
+    Err(AppError::new("unsupported", "The sticky note is desktop-only."))
+}
+
+#[cfg(desktop)]
 pub fn collapse_to_sticky(app: &tauri::AppHandle) -> Result<(), AppError> {
     show_sticky_window(app, true)?;
     if let Some(main) = app.get_webview_window("main") {
@@ -365,6 +430,7 @@ pub fn collapse_to_sticky(app: &tauri::AppHandle) -> Result<(), AppError> {
 
 /// Opens another full Growlog window. All windows share the same backend and
 /// database; each one is an independent app surface.
+#[cfg(desktop)]
 #[tauri::command]
 pub fn open_app_window(app: tauri::AppHandle) -> Result<(), AppError> {
     let mut index = 2;
@@ -419,6 +485,7 @@ pub fn show_capture(app: tauri::AppHandle) -> Result<(), AppError> {
     show_capture_window(&app)
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 pub fn hide_capture(app: tauri::AppHandle) -> Result<(), AppError> {
     let window = app
@@ -438,6 +505,7 @@ pub fn collapse_to_sticky_note(app: tauri::AppHandle) -> Result<(), AppError> {
     collapse_to_sticky(&app)
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 pub fn hide_sticky_note(app: tauri::AppHandle) -> Result<(), AppError> {
     let window = app
@@ -453,6 +521,7 @@ pub fn get_sticky_pinned(app: tauri::AppHandle) -> Result<bool, AppError> {
     Ok(sticky_pinned(&app))
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 pub fn set_sticky_pinned(app: tauri::AppHandle, pinned: bool) -> Result<bool, AppError> {
     let state = app
@@ -471,5 +540,19 @@ pub fn set_sticky_pinned(app: tauri::AppHandle, pinned: bool) -> Result<bool, Ap
         .ok_or_else(|| AppError::new("window", "The sticky note window is not available."))?;
     window.set_always_on_top(pinned)?;
     set_sticky_kwin_pinned(pinned);
+    Ok(pinned)
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub fn set_sticky_pinned(app: tauri::AppHandle, pinned: bool) -> Result<bool, AppError> {
+    let state = app
+        .try_state::<AppState>()
+        .ok_or_else(|| AppError::new("state", "Application state is unavailable."))?;
+    let connection = state
+        .db
+        .lock()
+        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+    settings_repo::set(&connection, "sticky_pinned", if pinned { "1" } else { "0" })?;
     Ok(pinned)
 }

@@ -8,22 +8,33 @@ import {
   Moon,
   Repeat,
   RotateCcw,
+  ShieldCheck,
+  Smartphone,
   Sun,
   SunMoon,
   Trash2,
+  Wifi,
+  WifiOff,
 } from "lucide-react";
 import {
+  clearSyncConflicts,
   createBackup,
   deleteBackup,
   getSettings,
+  getSyncStatus,
   listBackups,
+  listSyncConflicts,
   restartApp,
   restoreBackup,
   setAutostart,
+  setLanSyncEnabled,
   setVaultPath,
   showCaptureWindow,
+  syncNow,
   type BackupInfo,
+  type SyncStatus,
 } from "@/lib/api";
+import { isMobile } from "@/lib/platform";
 import { useTheme, type ThemePreference } from "@/lib/theme";
 import {
   applyFontScale,
@@ -34,6 +45,7 @@ import { useToast } from "@/lib/toast";
 import { navigate } from "@/lib/router";
 import { errorMessage } from "@/lib/utils";
 import { Button, Dialog, Field, Input, Spinner } from "@/components/ui";
+import { SyncIndicator } from "@/components/SyncIndicator";
 import { cn } from "@/lib/utils";
 
 const THEME_OPTIONS: {
@@ -89,6 +101,18 @@ export function SettingsPage({
     queryKey: ["backups"],
     queryFn: listBackups,
   });
+  const syncQuery = useQuery({
+    queryKey: ["sync-status"],
+    queryFn: getSyncStatus,
+    refetchInterval: 4_000,
+    retry: 0,
+  });
+  const conflictsQuery = useQuery({
+    queryKey: ["sync-conflicts"],
+    queryFn: () => listSyncConflicts(10),
+    refetchInterval: 15_000,
+    retry: 0,
+  });
   const backupMutation = useMutation({
     mutationFn: createBackup,
     onSuccess: (backup) => {
@@ -114,6 +138,37 @@ export function SettingsPage({
       window.setTimeout(() => {
         void restartApp().catch((cause) => pushToast(errorMessage(cause), "error"));
       }, 1200);
+    },
+    onError: (cause) => pushToast(errorMessage(cause), "error"),
+  });
+  const lanSyncMutation = useMutation({
+    mutationFn: (enabled: boolean) => setLanSyncEnabled(enabled),
+    onSuccess: (status: SyncStatus) => {
+      queryClient.setQueryData(["sync-status"], status);
+      void queryClient.invalidateQueries({ queryKey: ["sync-status"] });
+      pushToast(
+        status.enabled
+          ? "LAN sync is on. Devices on this Wi-Fi can now find Growlog."
+          : "LAN sync is off.",
+        status.enabled ? "success" : "info",
+      );
+    },
+    onError: (cause) => pushToast(errorMessage(cause), "error"),
+  });
+  const syncNowMutation = useMutation({
+    mutationFn: syncNow,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["sync-status"] });
+      pushToast("Looking for your Growlog devices…", "info");
+    },
+    onError: (cause) => pushToast(errorMessage(cause), "error"),
+  });
+  const clearConflictsMutation = useMutation({
+    mutationFn: clearSyncConflicts,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["sync-conflicts"] });
+      void queryClient.invalidateQueries({ queryKey: ["sync-status"] });
+      pushToast("Sync conflict journal cleared.", "success");
     },
     onError: (cause) => pushToast(errorMessage(cause), "error"),
   });
@@ -161,7 +216,7 @@ export function SettingsPage({
   const settings = settingsQuery.data;
 
   return (
-    <div className="mx-auto flex w-full max-w-[960px] flex-col gap-5 px-6 py-7 lg:px-10 lg:py-9">
+    <div className="mx-auto flex w-full max-w-[960px] flex-col gap-5 px-4 py-5 sm:px-6 sm:py-7 lg:px-10 lg:py-9">
       <header>
         <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-faint">
           Settings
@@ -170,7 +225,7 @@ export function SettingsPage({
           Your local workspace
         </h1>
         <p className="mt-1 text-sm text-muted">
-          Everything here stays on this machine. No account, cloud, or external service.
+          Everything here stays on your devices. No account, cloud, or external service.
         </p>
       </header>
 
@@ -204,6 +259,185 @@ export function SettingsPage({
             Save name
           </Button>
         </form>
+      </section>
+
+      <section className="overflow-hidden rounded-2xl border border-line bg-surface">
+        <div className="flex flex-wrap items-start justify-between gap-3 px-5 py-4">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-semibold text-ink">LAN synchronization</h2>
+              <SyncIndicator showWhenSynced />
+            </div>
+            <p className="mt-1 max-w-2xl text-xs leading-5 text-muted">
+              Growlog finds your other installations automatically on the same
+              Wi-Fi network. No pairing, account, code, or IP address is needed.
+            </p>
+          </div>
+          <Button
+            variant={syncQuery.data?.enabled ? "secondary" : "primary"}
+            size="sm"
+            loading={lanSyncMutation.isPending}
+            onClick={() => lanSyncMutation.mutate(!syncQuery.data?.enabled)}
+          >
+            {syncQuery.data?.enabled ? (
+              <>
+                <WifiOff className="h-3.5 w-3.5" />
+                Turn off
+              </>
+            ) : (
+              <>
+                <Wifi className="h-3.5 w-3.5" />
+                Turn on
+              </>
+            )}
+          </Button>
+        </div>
+
+        <div
+          className={cn(
+            "border-t px-5 py-4 text-xs leading-5",
+            syncQuery.data?.enabled
+              ? "border-warning/25 bg-warning/5 text-warning"
+              : "border-line bg-surface-2/30 text-muted",
+          )}
+        >
+          <div className="flex items-start gap-2">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
+            <div>
+              {syncQuery.data?.enabled ? (
+                <>
+                  <strong className="font-semibold">
+                    LAN sync is on. This network must be trusted.
+                  </strong>{" "}
+                  Devices on this reachable Wi-Fi can read and change your
+                  Growlog data without approval. The server binds only to a
+                  private network address and is never exposed to the public
+                  internet.
+                </>
+              ) : (
+                <>
+                  LAN sync is off. Nothing is advertised and no synchronization
+                  server is running.
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {syncQuery.data ? (
+          <div className="grid gap-3 border-t border-line px-5 py-4 sm:grid-cols-3">
+            <div>
+              <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-faint">
+                {isMobile ? "Discovery" : "Server"}
+              </div>
+              <div className="mt-1 break-all font-mono text-[11px] text-ink">
+                {isMobile
+                  ? syncQuery.data.peerName ?? "Searching automatically"
+                  : syncQuery.data.address && syncQuery.data.port
+                    ? `${syncQuery.data.address}:${syncQuery.data.port}`
+                    : "Not available"}
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-faint">
+                {isMobile ? "Desktop" : "Last device"}
+              </div>
+              <div className="mt-1 text-xs text-ink">
+                {syncQuery.data.peerName ?? "Waiting for a device"}
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] font-semibold uppercase tracking-[0.12em] text-faint">
+                Last synchronized
+              </div>
+              <div className="mt-1 text-xs text-ink">
+                {syncQuery.data.lastSyncedAt
+                  ? formatBackupDate(syncQuery.data.lastSyncedAt)
+                  : "Not yet"}
+              </div>
+            </div>
+            <div className="sm:col-span-3">
+              <p className="text-[11px] leading-5 text-muted">
+                {syncQuery.data.message}
+              </p>
+              <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-faint">
+                <span>
+                  {syncQuery.data.pendingChanges} change
+                  {syncQuery.data.pendingChanges === 1 ? "" : "s"} waiting
+                </span>
+                <span>
+                  {syncQuery.data.conflicts} preserved conflict
+                  {syncQuery.data.conflicts === 1 ? "" : "s"}
+                </span>
+                <span className="font-mono">
+                  device {syncQuery.data.deviceId.slice(0, 10)}
+                </span>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {conflictsQuery.data && conflictsQuery.data.length > 0 ? (
+          <div className="border-t border-line">
+            <div className="flex items-center justify-between gap-2 px-5 py-3">
+              <div>
+                <div className="text-xs font-medium text-ink">
+                  Concurrent edits preserved
+                </div>
+                <p className="mt-0.5 text-[10px] leading-4 text-faint">
+                  Note conflicts are kept as separate Markdown copies. Other
+                  records keep the newest version while the other edit stays in
+                  this journal.
+                </p>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                loading={clearConflictsMutation.isPending}
+                onClick={() => clearConflictsMutation.mutate()}
+              >
+                Clear
+              </Button>
+            </div>
+            {conflictsQuery.data.map((conflict) => (
+              <div
+                key={conflict.id}
+                className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-5 py-2.5 text-[11px]"
+              >
+                <span className="font-medium capitalize text-ink">
+                  {conflict.entityType}
+                </span>
+                <span className="font-mono text-[10px] text-faint">
+                  revisions {conflict.localRevision} / {conflict.remoteRevision}
+                </span>
+                <span className="text-[10px] text-faint">
+                  {formatBackupDate(conflict.createdAt)}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface-2/30 px-5 py-2.5">
+          <span className="flex items-center gap-1.5 text-[10px] text-faint">
+            {isMobile ? (
+              <Smartphone className="h-3 w-3" />
+            ) : (
+              <Wifi className="h-3 w-3" />
+            )}
+            {isMobile
+              ? "Android discovers the desktop over mDNS automatically."
+              : "Desktop advertises _growlog._tcp over mDNS."}
+          </span>
+          <Button
+            variant="ghost"
+            size="sm"
+            loading={syncNowMutation.isPending}
+            onClick={() => syncNowMutation.mutate()}
+          >
+            Sync now
+          </Button>
+        </div>
       </section>
 
       {settingsQuery.isLoading ? (
@@ -285,44 +519,57 @@ export function SettingsPage({
                 separate from the application database.
               </p>
             </div>
-            <div className="border-t border-line px-5 py-4">
-              <Field
-                label="Vault location"
-                hint="The current vault is moved to the new folder"
-              >
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <Input
-                    value={vaultPath}
-                    onChange={(event) => setVaultPathValue(event.target.value)}
-                    className="font-mono text-[12px]"
-                    spellCheck={false}
-                  />
-                  <Button
-                    variant="secondary"
-                    type="button"
-                    loading={vaultMutation.isPending}
-                    onClick={() => {
-                      if (!vaultPath.trim()) {
-                        pushToast("Enter a folder path first.", "error");
-                        return;
-                      }
-                      if (settings && vaultPath.trim() === settings.vaultPath) {
-                        pushToast("That is the current vault location.", "info");
-                        return;
-                      }
-                      setConfirmVault(true);
-                    }}
-                  >
-                    <FolderOpen className="h-4 w-4" />
-                    Change
-                  </Button>
-                </div>
-              </Field>
-              <p className="mt-2 text-[11px] leading-5 text-faint">
-                Growlog moves the existing notes, attachments, and trash to the new
-                folder. Create a backup first if you want to keep a copy.
-              </p>
-            </div>
+            {!isMobile ? (
+              <div className="border-t border-line px-5 py-4">
+                <Field
+                  label="Vault location"
+                  hint="The current vault is moved to the new folder"
+                >
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <Input
+                      value={vaultPath}
+                      onChange={(event) => setVaultPathValue(event.target.value)}
+                      className="font-mono text-[12px]"
+                      spellCheck={false}
+                    />
+                    <Button
+                      variant="secondary"
+                      type="button"
+                      loading={vaultMutation.isPending}
+                      onClick={() => {
+                        if (!vaultPath.trim()) {
+                          pushToast("Enter a folder path first.", "error");
+                          return;
+                        }
+                        if (settings && vaultPath.trim() === settings.vaultPath) {
+                          pushToast("That is the current vault location.", "info");
+                          return;
+                        }
+                        setConfirmVault(true);
+                      }}
+                    >
+                      <FolderOpen className="h-4 w-4" />
+                      Change
+                    </Button>
+                  </div>
+                </Field>
+                <p className="mt-2 text-[11px] leading-5 text-faint">
+                  Growlog moves the existing notes, attachments, and trash to the new
+                  folder. Create a backup first if you want to keep a copy.
+                </p>
+              </div>
+            ) : (
+              <div className="border-t border-line px-5 py-4">
+                <p className="text-xs leading-5 text-muted">
+                  Android stores the Markdown vault in Growlog&apos;s private app
+                  storage. Notes, folders, and attachments are synchronized with the
+                  desktop vault automatically; the path is managed by Android.
+                </p>
+                <p className="mt-2 break-all font-mono text-[10px] text-faint">
+                  {settings.vaultPath}
+                </p>
+              </div>
+            )}
           </section>
 
           <section className="overflow-hidden rounded-2xl border border-line bg-surface">
@@ -394,6 +641,7 @@ export function SettingsPage({
             </div>
           </section>
 
+          {!isMobile ? (
           <section className="overflow-hidden rounded-2xl border border-line bg-surface">
             <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
               <div>
@@ -444,7 +692,9 @@ export function SettingsPage({
               </p>
             ) : null}
           </section>
+          ) : null}
 
+          {!isMobile ? (
           <section className="overflow-hidden rounded-2xl border border-line bg-surface">
             <div className="px-5 py-4">
               <h2 className="text-sm font-semibold text-ink">Startup & tray</h2>
@@ -467,6 +717,7 @@ export function SettingsPage({
               </Button>
             </div>
           </section>
+          ) : null}
 
           <section className="overflow-hidden rounded-2xl border border-line bg-surface">
             <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
@@ -488,7 +739,7 @@ export function SettingsPage({
               <h2 className="text-sm font-semibold text-ink">About</h2>
               <p className="mt-1 text-xs leading-5 text-muted">
                 Growlog is a local-first personal workspace. Your tasks, notes, and
-                attachments stay on this machine; there is no account and no cloud.
+                attachments stay on your devices; there is no account and no cloud.
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface-2/40 px-5 py-3 text-[10px] text-faint">

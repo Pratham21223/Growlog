@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   Grid3X3,
   Leaf,
+  Menu,
   Moon,
   NotebookPen,
   Search,
@@ -31,6 +32,8 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { SearchPalette } from "@/components/SearchPalette";
 import { NamePrompt } from "@/components/NamePrompt";
 import { WindowBar } from "@/components/WindowBar";
+import { SyncIndicator } from "@/components/SyncIndicator";
+import { isMobile } from "@/lib/platform";
 
 const VaultPage = lazy(() =>
   import("@/pages/VaultPage").then((module) => ({ default: module.VaultPage })),
@@ -67,10 +70,12 @@ function Sidebar({
   page,
   onSearch,
   name,
+  onNavigate,
 }: {
   page: PageKey;
   onSearch: () => void;
   name: string;
+  onNavigate?: () => void;
 }) {
   const { theme, preference, setPreference } = useTheme();
 
@@ -78,7 +83,10 @@ function Sidebar({
     <aside className="flex h-full w-[248px] shrink-0 flex-col border-r border-line bg-surface/70 px-3 py-4 backdrop-blur">
       <button
         type="button"
-        onClick={() => navigate("today")}
+        onClick={() => {
+          navigate("today");
+          onNavigate?.();
+        }}
         className="flex items-center gap-2.5 rounded-xl px-2 py-1 text-left"
       >
         <img
@@ -98,7 +106,10 @@ function Sidebar({
 
       <button
         type="button"
-        onClick={onSearch}
+        onClick={() => {
+          onSearch();
+          onNavigate?.();
+        }}
         className="mt-5 flex w-full items-center justify-between rounded-xl border border-line bg-canvas px-3 py-2 text-left text-xs font-medium text-muted transition hover:border-line-strong hover:text-ink"
       >
         <span className="flex items-center gap-2">
@@ -118,7 +129,10 @@ function Sidebar({
             <button
               key={item.key}
               type="button"
-              onClick={() => navigate(item.key)}
+              onClick={() => {
+                navigate(item.key);
+                onNavigate?.();
+              }}
               aria-current={isActive ? "page" : undefined}
               className={cn(
                 "group flex items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] font-medium transition",
@@ -231,7 +245,7 @@ function Shell() {
     () => localStorage.getItem(NAME_KEY)?.trim() ?? "",
   );
   const [sidebarOpen, setSidebarOpen] = useState(
-    () => localStorage.getItem(SIDEBAR_KEY) !== "0",
+    () => !isMobile && localStorage.getItem(SIDEBAR_KEY) !== "0",
   );
   const closeSearch = useCallback(() => setSearchOpen(false), []);
   const { pushToast } = useToast();
@@ -249,7 +263,7 @@ function Shell() {
   }, []);
 
   useEffect(() => {
-    if (!name || tipShown.current) return;
+    if (!name || tipShown.current || isMobile) return;
     tipShown.current = true;
     const openKey = navigator.userAgent.includes("Mac")
       ? "Cmd+Alt+G"
@@ -330,37 +344,104 @@ function Shell() {
         void queryClient.invalidateQueries({ queryKey: [key] });
       }
     });
+    const syncListener = listen("growlog:sync-updated", () => {
+      for (const key of [
+        "today",
+        "tasks",
+        "calendar",
+        "activity",
+        "scopes",
+        "recurrence",
+        "notes",
+      ]) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
+      notifyTasksChanged();
+    });
     return () => {
       window.removeEventListener("focus", onFocus);
       window.clearInterval(timer);
       void captureListener.then((dispose) => dispose());
       void taskListener.then((dispose) => dispose());
+      void syncListener.then((dispose) => dispose());
     };
   }, [queryClient]);
 
   return (
-    <div className="window-shell flex h-full min-h-0 flex-col bg-transparent p-1.5">
-      <div className="window-frame flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-line/70 bg-canvas shadow-[0_24px_80px_-24px_rgba(0,0,0,0.6)]">
-        <WindowBar
-          sidebarOpen={sidebarOpen}
-          onToggleSidebar={toggleSidebar}
-        />
+    <div
+      className={cn(
+        "window-shell flex h-full min-h-0 flex-col bg-transparent",
+        isMobile ? "p-0" : "p-1.5",
+      )}
+    >
+      <div
+        className={cn(
+          "window-frame flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas",
+          isMobile
+            ? "rounded-none border-0 shadow-none"
+            : "rounded-2xl border border-line/70 shadow-[0_24px_80px_-24px_rgba(0,0,0,0.6)]",
+        )}
+      >
+        {isMobile ? (
+          <div
+            className="flex h-11 shrink-0 items-center gap-2 border-b border-line/70 bg-surface/70 px-2"
+            style={{ paddingTop: "env(safe-area-inset-top)" }}
+          >
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              aria-label={sidebarOpen ? "Close menu" : "Open menu"}
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition hover:bg-surface-2 hover:text-ink"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            <img
+              src="/growlog-icon.png"
+              alt=""
+              className="h-6 w-6 rounded-lg"
+            />
+            <span className="text-[13px] font-semibold tracking-tight text-ink">
+              Growlog
+            </span>
+            <SyncIndicator compact className="ml-auto" />
+          </div>
+        ) : (
+          <WindowBar
+            sidebarOpen={sidebarOpen}
+            onToggleSidebar={toggleSidebar}
+          />
+        )}
         <div className="relative flex min-h-0 flex-1">
+          {isMobile && sidebarOpen ? (
+            <button
+              type="button"
+              aria-label="Close menu"
+              onClick={toggleSidebar}
+              className="fixed inset-0 z-30 bg-black/45 backdrop-blur-[1px]"
+            />
+          ) : null}
           <div
             inert={!sidebarOpen}
             aria-hidden={!sidebarOpen}
             className={cn(
-              "min-h-0 shrink-0 overflow-hidden transition-[width] duration-200 ease-out",
-              sidebarOpen ? "w-[248px]" : "w-0",
+              "min-h-0 shrink-0 overflow-hidden",
+              isMobile
+                ? "fixed inset-y-0 left-0 z-40 w-[248px] bg-canvas shadow-2xl transition-transform duration-200 ease-out"
+                : "transition-[width] duration-200 ease-out",
+              isMobile && !sidebarOpen && "-translate-x-full",
+              !isMobile && (sidebarOpen ? "w-[248px]" : "w-0"),
             )}
           >
             <Sidebar
               page={page}
               onSearch={() => setSearchOpen(true)}
               name={name}
+              onNavigate={() => {
+                if (isMobile) setSidebarOpen(false);
+              }}
             />
           </div>
-          {sidebarOpen ? (
+          {sidebarOpen && !isMobile ? (
             <button
               type="button"
               onClick={toggleSidebar}
@@ -373,7 +454,10 @@ function Shell() {
               </span>
             </button>
           ) : null}
-          <main className="min-w-0 flex-1 overflow-y-auto">
+          <main
+            className="min-w-0 flex-1 overflow-y-auto"
+            style={{ paddingBottom: isMobile ? "env(safe-area-inset-bottom)" : undefined }}
+          >
             <Page page={page} name={name} onNameChange={saveName} />
           </main>
         </div>

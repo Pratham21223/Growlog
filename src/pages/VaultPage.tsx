@@ -34,6 +34,7 @@ import {
   type Scope,
 } from "@/lib/api";
 import { navigate, useHashRoute } from "@/lib/router";
+import { isMobile } from "@/lib/platform";
 import { useToast } from "@/lib/toast";
 import { errorCode, errorMessage, cn } from "@/lib/utils";
 import {
@@ -52,7 +53,7 @@ import {
 import { ScopeSelect } from "@/components/ScopeSelect";
 import { ScopeIcon } from "@/components/ScopeIcon";
 import { SelectMenu } from "@/components/SelectMenu";
-import { NoteScrollRail } from "@/components/NoteScrollRail";
+import { ContinueReadingPrompt } from "@/components/ContinueReadingPrompt";
 
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -392,7 +393,7 @@ function VaultListPage() {
   const scopes = scopesQuery.data ?? [];
 
   return (
-    <div className="mx-auto flex w-full max-w-[1080px] flex-col gap-5 px-6 py-7 lg:px-10 lg:py-9">
+    <div className="mx-auto flex w-full max-w-[1080px] flex-col gap-5 px-4 py-5 sm:px-6 sm:py-7 lg:px-10 lg:py-9">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-faint">
@@ -554,11 +555,15 @@ function NoteEditorPage({ id }: { id: string }) {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(true);
+  const [continueReading, setContinueReading] = useState<{
+    top: number;
+    heading: string;
+  } | null>(null);
   const editorRef = useRef<WysiwygEditorHandle>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const noteBodyRef = useRef<HTMLDivElement>(null);
   const scrollSaveTimerRef = useRef<number | null>(null);
-  const scrollRestoredRef = useRef(false);
+  const suppressScrollSaveRef = useRef(false);
+  const userScrolledRef = useRef(false);
   const latestRef = useRef({ title: "", body: "", modifiedAt, dirty, saving });
   const dirtyRef = useRef(dirty);
   const currentNoteIdRef = useRef(id);
@@ -582,52 +587,137 @@ function NoteEditorPage({ id }: { id: string }) {
     setEditing(true);
   }, [id]);
 
-  // Remember where reading stopped in each note and restore it on return.
+  useEffect(() => {
+    localStorage.setItem("growlog-last-note", id);
+  }, [id]);
+
+  // Notes open at the top. If a previous position exists, offer to continue
+  // instead of silently jumping down the page.
   useEffect(() => {
     const scroll = scrollRef.current;
     if (!scroll) return;
 
     const key = `growlog-note-scroll:${id}`;
-    const stored = Number(localStorage.getItem(key) ?? "0");
-    const saved = Number.isFinite(stored) && stored > 0 ? stored : 0;
-    let attempts = 0;
-    let restoreTimer = 0;
-
-    scrollRestoredRef.current = false;
-    const restore = () => {
-      const max = Math.max(0, scroll.scrollHeight - scroll.clientHeight);
-      if (saved > 0 && max < saved && attempts < 30) {
-        attempts += 1;
-        restoreTimer = window.setTimeout(restore, 50);
-        return;
+    const raw = localStorage.getItem(key);
+    let saved: { top: number; heading: string } | null = null;
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (typeof parsed === "number") {
+          saved = { top: parsed, heading: "" };
+        } else if (
+          parsed &&
+          typeof parsed === "object" &&
+          typeof (parsed as { top?: unknown }).top === "number"
+        ) {
+          const value = parsed as { top: number; heading?: unknown };
+          saved = {
+            top: value.top,
+            heading: typeof value.heading === "string" ? value.heading : "",
+          };
+        }
+      } catch {
+        const numeric = Number(raw);
+        if (Number.isFinite(numeric)) saved = { top: numeric, heading: "" };
       }
-      scroll.scrollTop = Math.min(saved, max);
-      scrollRestoredRef.current = true;
+    }
+
+    setContinueReading(saved && saved.top > 24 ? saved : null);
+    suppressScrollSaveRef.current = true;
+    userScrolledRef.current = false;
+    scroll.scrollTop = 0;
+    const releaseTimer = window.setTimeout(() => {
+      scroll.scrollTop = 0;
+      suppressScrollSaveRef.current = false;
+    }, 160);
+
+    const headingAt = (top: number) => {
+      const scrollRect = scroll.getBoundingClientRect();
+      let heading = "";
+      scroll
+        .querySelectorAll<HTMLElement>(
+          ".ProseMirror h1, .ProseMirror h2, .ProseMirror h3",
+        )
+        .forEach((element) => {
+          const elementTop =
+            element.getBoundingClientRect().top -
+            scrollRect.top +
+            scroll.scrollTop;
+          if (elementTop <= top + 96) {
+            heading = element.textContent?.trim() || heading;
+          }
+        });
+      return heading;
     };
-    restoreTimer = window.setTimeout(restore, 40);
 
     const onScroll = () => {
-      if (!scrollRestoredRef.current) return;
+      if (suppressScrollSaveRef.current) return;
+      userScrolledRef.current = true;
+      if (scroll.scrollTop > 40) {
+        setContinueReading((current) => (current ? null : current));
+      }
       if (scrollSaveTimerRef.current) {
         window.clearTimeout(scrollSaveTimerRef.current);
       }
       scrollSaveTimerRef.current = window.setTimeout(() => {
-        localStorage.setItem(key, String(Math.round(scroll.scrollTop)));
-      }, 120);
+        const top = Math.round(scroll.scrollTop);
+        if (top <= 24) {
+          localStorage.removeItem(key);
+          return;
+        }
+        localStorage.setItem(
+          key,
+          JSON.stringify({ top, heading: headingAt(top) }),
+        );
+      }, 140);
     };
     scroll.addEventListener("scroll", onScroll, { passive: true });
 
     return () => {
-      window.clearTimeout(restoreTimer);
+      window.clearTimeout(releaseTimer);
       if (scrollSaveTimerRef.current) {
         window.clearTimeout(scrollSaveTimerRef.current);
       }
       scroll.removeEventListener("scroll", onScroll);
-      if (scrollRestoredRef.current) {
-        localStorage.setItem(key, String(Math.round(scroll.scrollTop)));
+      if (userScrolledRef.current && !suppressScrollSaveRef.current) {
+        const top = Math.round(scroll.scrollTop);
+        if (top > 24) {
+          localStorage.setItem(
+            key,
+            JSON.stringify({ top, heading: headingAt(top) }),
+          );
+        } else {
+          localStorage.removeItem(key);
+        }
       }
     };
   }, [id]);
+
+  const continueReadingAt = () => {
+    const scroll = scrollRef.current;
+    if (!scroll || !continueReading) return;
+    const max = Math.max(0, scroll.scrollHeight - scroll.clientHeight);
+    suppressScrollSaveRef.current = true;
+    scroll.scrollTo({
+      top: Math.min(continueReading.top, max),
+      behavior: "smooth",
+    });
+    setContinueReading(null);
+    window.setTimeout(() => {
+      suppressScrollSaveRef.current = false;
+    }, 350);
+  };
+
+  const startOverReading = () => {
+    const scroll = scrollRef.current;
+    localStorage.removeItem(`growlog-note-scroll:${id}`);
+    suppressScrollSaveRef.current = true;
+    scroll?.scrollTo({ top: 0, behavior: "auto" });
+    setContinueReading(null);
+    window.setTimeout(() => {
+      suppressScrollSaveRef.current = false;
+    }, 120);
+  };
 
   useEffect(() => {
     const detail = detailQuery.data;
@@ -842,6 +932,7 @@ function NoteEditorPage({ id }: { id: string }) {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["notes"] });
       void queryClient.invalidateQueries({ queryKey: ["today"] });
+      localStorage.removeItem("growlog-last-note");
       pushToast("Note moved to the vault trash.", "success");
       navigate("vault");
     },
@@ -908,17 +999,19 @@ function NoteEditorPage({ id }: { id: string }) {
             Vault
           </button>
           <div className="flex items-center gap-1.5">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => downloadMutation.mutate()}
-              loading={downloadMutation.isPending}
-              aria-label="Download note as Markdown"
-              title="Download note as Markdown"
-              className="h-8 w-8 px-0"
-            >
-              <Download className="h-3.5 w-3.5" />
-            </Button>
+            {!isMobile ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => downloadMutation.mutate()}
+                loading={downloadMutation.isPending}
+                aria-label="Download note as Markdown"
+                title="Download note as Markdown"
+                className="h-8 w-8 px-0"
+              >
+                <Download className="h-3.5 w-3.5" />
+              </Button>
+            ) : null}
             <Button
               variant="ghost"
               size="sm"
@@ -969,11 +1062,7 @@ function NoteEditorPage({ id }: { id: string }) {
         </div>
       </header>
 
-      <div className="relative min-h-0 flex-1">
-        <div
-          ref={scrollRef}
-          className="vault-scroll h-full min-h-0 overflow-y-auto"
-        >
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto flex w-full max-w-[920px] flex-col px-6 pb-20 pt-4 lg:px-8 lg:pt-5">
           {conflict ? (
             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-warning/30 bg-warning/5 px-3 py-2 text-xs text-warning">
@@ -1006,6 +1095,18 @@ function NoteEditorPage({ id }: { id: string }) {
           {error ? (
             <div className="rounded-xl border border-danger/25 bg-danger/5 px-3 py-2 text-xs text-danger">
               {error}
+            </div>
+          ) : null}
+
+          {continueReading ? (
+            <div className="mb-4">
+              <ContinueReadingPrompt
+                noteTitle={title}
+                section={continueReading.heading}
+                onContinue={continueReadingAt}
+                onStartOver={startOverReading}
+                onDismiss={startOverReading}
+              />
             </div>
           ) : null}
 
@@ -1084,7 +1185,7 @@ function NoteEditorPage({ id }: { id: string }) {
 
           <hr className="mt-5 border-0 border-t border-line/70" />
 
-          <div className="mt-6" ref={noteBodyRef}>
+          <div className="mt-6">
             <WysiwygEditor
                 ref={editorRef}
                 defaultValue={body}
@@ -1108,8 +1209,6 @@ function NoteEditorPage({ id }: { id: string }) {
             />
           </div>
         </div>
-      </div>
-      <NoteScrollRail scrollRef={scrollRef} contentRef={noteBodyRef} />
     </div>
 
     <Dialog
@@ -1180,8 +1279,19 @@ export function PinnedNotes({
   );
 }
 
+let vaultResumeHandled = false;
+
 export function VaultPage() {
   const { query } = useHashRoute();
   const noteId = query.get("note");
+
+  useEffect(() => {
+    if (vaultResumeHandled) return;
+    vaultResumeHandled = true;
+    if (noteId || query.get("scope")) return;
+    const lastNote = localStorage.getItem("growlog-last-note");
+    if (lastNote) navigate("vault", { note: lastNote });
+  }, [noteId, query]);
+
   return noteId ? <NoteEditorPage id={noteId} /> : <VaultListPage />;
 }

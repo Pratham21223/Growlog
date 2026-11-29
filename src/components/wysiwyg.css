@@ -1,13 +1,3 @@
-/* Minimal scroll rail for the vault note view. */
-.vault-scroll {
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
-.vault-scroll::-webkit-scrollbar {
-  display: none;
-}
-
 .milkdown {
   --crepe-color-background: transparent;
   --crepe-color-on-background: var(--growlog-ink);

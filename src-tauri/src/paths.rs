@@ -23,26 +23,34 @@ impl AppPaths {
                 format!("Cannot resolve app data directory: {error}"),
             )
         })?;
-        let home_dir = app.path().home_dir().map_err(|error| {
-            AppError::new("paths", format!("Cannot resolve home directory: {error}"))
-        })?;
 
         // Keep development data away from the packaged app's real database and
         // vault. This is based on the build profile, not on the portal app ID.
-        let app_data_dir = if cfg!(debug_assertions) {
+        // Mobile builds always live inside the app's private sandbox.
+        let app_data_dir = if cfg!(debug_assertions) && !cfg!(mobile) {
             app_data_dir.with_file_name("dev.growlog.dev")
         } else {
             app_data_dir
         };
-        let vault_path = env::var_os("GROWLOG_VAULT_PATH")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                home_dir.join(if cfg!(debug_assertions) {
-                    "Growlog-Dev"
-                } else {
-                    "Growlog"
+        let vault_path = if cfg!(mobile) {
+            // Android does not expose a writable user home directory to the
+            // app. Keep the Markdown vault inside the app's private data
+            // directory so normal file APIs and backups keep working.
+            app_data_dir.join("vault")
+        } else {
+            let home_dir = app.path().home_dir().map_err(|error| {
+                AppError::new("paths", format!("Cannot resolve home directory: {error}"))
+            })?;
+            env::var_os("GROWLOG_VAULT_PATH")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    home_dir.join(if cfg!(debug_assertions) {
+                        "Growlog-Dev"
+                    } else {
+                        "Growlog"
+                    })
                 })
-            });
+        };
 
         let db_path = app_data_dir.join("growlog.sqlite3");
         let backups_dir = app_data_dir.join("backups");

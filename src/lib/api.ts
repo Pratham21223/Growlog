@@ -442,3 +442,50 @@ export function restartApp() {
 export function setAutostart(enabled: boolean) {
   return invoke<boolean>("set_autostart", { enabled });
 }
+
+export type SyncState = "synced" | "syncing" | "offline" | "error";
+
+export interface SyncStatus {
+  role: "server" | "client" | "disabled";
+  state: SyncState;
+  message: string;
+  enabled: boolean;
+  deviceId: string;
+  serverName: string | null;
+  address: string | null;
+  port: number | null;
+  peerName: string | null;
+  lastSyncedAt: string | null;
+  pendingChanges: number;
+  conflicts: number;
+  mobile: boolean;
+}
+
+export interface SyncConflictSummary {
+  id: string;
+  entityType: "scope" | "recurrence" | "task" | "note" | "attachment";
+  entityId: string;
+  localRevision: number;
+  remoteRevision: number;
+  createdAt: string;
+}
+
+export function getSyncStatus() {
+  return invoke<SyncStatus>("get_sync_status");
+}
+
+export function setLanSyncEnabled(enabled: boolean) {
+  return invoke<SyncStatus>("set_lan_sync_enabled", { enabled });
+}
+
+export function syncNow() {
+  return invoke<void>("sync_now");
+}
+
+export function listSyncConflicts(limit = 20) {
+  return invoke<SyncConflictSummary[]>("list_sync_conflicts", { limit });
+}
+
+export function clearSyncConflicts() {
+  return invoke<number>("clear_sync_conflicts");
+}
