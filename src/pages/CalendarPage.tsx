@@ -31,7 +31,7 @@ import {
   weekDates,
 } from "@/lib/dates";
 import { Spinner } from "@/components/ui";
-import { TodayIdeas } from "@/components/TodayIdeas";
+import { DayIdeas } from "@/components/DayIdeas";
 import {
   DeleteTaskDialog,
   TaskComposer,
@@ -585,7 +585,7 @@ export function CalendarPage() {
         </>
       ) : null}
 
-      <TodayIdeas />
+      <DayIdeas date={today} title="Today's Ideas" />
 
       <TaskEditDialog
         open={Boolean(editing)}

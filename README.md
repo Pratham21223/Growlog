@@ -1,6 +1,5 @@
 # Growlog
 
-> **Track what you do. Capture what you learn. Never lose either.**
 
 <p align="center">
   <img src="docs/screenshots/today.png" alt="Growlog Today view" width="900" />
@@ -8,7 +7,7 @@
   <sub>Plan the day, finish what matters, and keep completed work in view.</sub>
 </p>
 
-Growlog brings your tasks, calendar, activity, quick notes, and Markdown vault into one desktop app.
+> **Track what you do. Capture what you learn. Never lose either.**
 
 ## Features
 
@@ -16,7 +15,7 @@ Growlog brings your tasks, calendar, activity, quick notes, and Markdown vault i
 - **Own the calendar** — day, week, and month views, plus a **Today's Ideas** list of notes created today.
 - **Build momentum** — a 365-day activity heatmap, streaks, and weekly and monthly completion stats.
 - **Capture fast** — open a Markdown quick note from anywhere with **Ctrl+Alt+N**.
-- **Keep knowledge** — a WYSIWYG editor over real `.md` files, organized by scope, with images, pins, and **Ctrl+K** search.
+- **Keep knowledge** — An editor over real `.md` files, organized by scope, with images, pins, and **Ctrl+K** search.
 - **Stay close** — a pinnable desktop sticky note and **Ctrl+Alt+G** to bring Growlog forward.
 - **Make it yours** — light, dark, and automatic themes.
 
@@ -30,20 +29,25 @@ Growlog brings your tasks, calendar, activity, quick notes, and Markdown vault i
     </td>
     <td align="center" valign="top">
       <img src="docs/screenshots/vault.png" alt="Growlog Knowledge Vault editing a Markdown note" width="460" /><br />
-      <sub>Focused Markdown editing, organized by scope.</sub>
+      <sub>Focused Markdown editing, Retrive your notes.</sub>
     </td>
   </tr>
   <tr>
     <td align="center" valign="top">
       <img src="docs/screenshots/quick-note.png" alt="Growlog quick note window with a Markdown editor" width="350" /><br />
-      <sub>A distraction-free note from any app with Ctrl+Alt+N.</sub>
+      <sub>Quick Note Ctrl+Alt+N.</sub>
     </td>
     <td align="center" valign="top">
       <img src="docs/screenshots/sticky-note.png" alt="Growlog sticky note desktop widget with pending and completed tasks" width="230" /><br />
-      <sub>Pending and completed tasks, pinned on the desktop.</sub>
+      <sub>Tasks, pinned on the desktop.</sub>
     </td>
   </tr>
 </table>
+
+<p align="center">
+  <img src="docs/screenshots/activity.png" alt="Growlog activity heatmap with current streak, longest streak, and active days" width="900" /><br />
+  <sub>A year of consistency: streaks, active days, and completed work.</sub>
+</p>
 
 ## Development
 

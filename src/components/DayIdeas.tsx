@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
 import { listNotesCreatedOn, type NoteSummary } from "@/lib/api";
 import { navigate } from "@/lib/router";
-import { todayISO } from "@/lib/dates";
+import { isToday } from "@/lib/dates";
 import { Spinner } from "@/components/ui";
 
 function formatCreatedTime(value: string) {
@@ -44,18 +44,24 @@ function NoteRow({ note }: { note: NoteSummary }) {
   );
 }
 
-export function TodayIdeas() {
-  const today = todayISO();
+export function DayIdeas({
+  date,
+  title,
+}: {
+  date: string;
+  title?: string;
+}) {
   const query = useQuery({
-    queryKey: ["notes", "created-on", today],
-    queryFn: () => listNotesCreatedOn(today),
+    queryKey: ["notes", "created-on", date],
+    queryFn: () => listNotesCreatedOn(date),
   });
   const notes = query.data ?? [];
+  const heading = title ?? (isToday(date) ? "Today's Ideas" : "Ideas");
 
   return (
     <section className="overflow-hidden rounded-2xl border border-line bg-surface">
       <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
-        <h2 className="text-[13px] font-semibold text-ink">Today's Ideas</h2>
+        <h2 className="text-[13px] font-semibold text-ink">{heading}</h2>
         {query.isLoading ? (
           <Spinner />
         ) : (
@@ -73,7 +79,9 @@ export function TodayIdeas() {
         </p>
       ) : notes.length === 0 ? (
         <p className="px-4 py-3 text-[11px] text-faint">
-          No notes created today yet. New notes will appear here.
+          {isToday(date)
+            ? "No notes created today yet. New notes will appear here."
+            : "No notes created on this day."}
         </p>
       ) : (
         notes.map((note) => <NoteRow key={note.id} note={note} />)

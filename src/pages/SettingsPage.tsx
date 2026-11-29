@@ -498,6 +498,9 @@ export function SettingsPage({
               </span>
               <span className="font-mono">Growlog {settings.appVersion}</span>
             </div>
+            <div className="border-t border-line px-5 py-3 text-center text-[11px] text-muted">
+              Made with ❤️ by Pratham Kataria
+            </div>
           </section>
         </>
       ) : null}

@@ -17,6 +17,7 @@ import {
   toISODate,
 } from "@/lib/dates";
 import { Spinner } from "@/components/ui";
+import { DayIdeas } from "@/components/DayIdeas";
 import { cn } from "@/lib/utils";
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -340,6 +341,7 @@ export function ActivityPage() {
           />
 
           <DayDetail date={selectedDate} />
+          <DayIdeas date={selectedDate} title="Notes created" />
         </>
       ) : null}
     </div>
