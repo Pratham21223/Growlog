@@ -218,7 +218,8 @@ function Heatmap({
         </div>
       </div>
 
-      <div className="mt-4 flex gap-2">
+      <div className="mt-4 overflow-x-auto pb-1">
+        <div className="flex min-w-[620px] gap-2">
         <div
           className="grid w-7 shrink-0 gap-[3px] pt-5 text-[9px] text-faint"
           style={{ gridTemplateRows: "repeat(7, minmax(0, 1fr))" }}
@@ -279,6 +280,7 @@ function Heatmap({
             })}
           </div>
         </div>
+        </div>
       </div>
     </section>
   );
@@ -296,7 +298,7 @@ export function ActivityPage() {
   const payload = query.data;
 
   return (
-    <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-5 px-6 py-7 lg:px-10 lg:py-9">
+    <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-5 px-4 py-5 sm:px-6 sm:py-7 lg:px-10 lg:py-9">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-faint">

@@ -1,10 +1,12 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::RwLock;
 
 use rusqlite::Connection;
 
 use crate::paths::AppPaths;
+use crate::sync::SyncController;
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,4 +35,5 @@ pub struct AppState {
     pub paths: AppPaths,
     pub vault_path: RwLock<PathBuf>,
     pub shortcut: Mutex<ShortcutStatus>,
+    pub sync: Arc<SyncController>,
 }

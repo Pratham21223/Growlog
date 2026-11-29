@@ -132,7 +132,13 @@ pub fn ensure_rule(
                      recurrence_rule_id, created_at, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6, ?6)",
                 rusqlite::params![
-                    uuid::Uuid::now_v7().to_string(),
+                    // Deterministic occurrence ids make recurrence generation
+                    // idempotent across devices syncing the same rule.
+                    uuid::Uuid::new_v5(
+                        &uuid::Uuid::NAMESPACE_URL,
+                        format!("growlog:{}:{}", rule.id, cursor).as_bytes()
+                    )
+                    .to_string(),
                     rule.title,
                     rule.scope_id,
                     cursor.to_string(),

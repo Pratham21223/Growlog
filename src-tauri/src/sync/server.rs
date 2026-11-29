@@ -1,0 +1,425 @@
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+
+use axum::extract::{Request, State};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::extract::DefaultBodyLimit;
+use axum::{Json, Router};
+use mdns_sd::{ServiceDaemon, ServiceInfo};
+use serde::Serialize;
+use serde_json::json;
+use tauri::{AppHandle, Emitter, Manager};
+use tokio::sync::watch;
+
+use crate::error::AppError;
+use crate::state::AppState;
+
+use super::protocol::{
+    INFO_PATH, InfoResponse, MAX_BODY_BYTES, PROTOCOL_VERSION, PeerInfo, SERVICE_TYPE, SYNC_PATH,
+    SyncRequest, SyncResponse,
+};
+use super::{SYNC_STATUS_EVENT, SYNC_UPDATED_EVENT, store};
+
+#[derive(Clone)]
+struct ServerState {
+    app: AppHandle,
+    info: PeerInfo,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ApiErrorBody {
+    error: String,
+}
+
+#[derive(Debug)]
+struct ApiError(String);
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(ApiErrorBody { error: self.0 }),
+        )
+            .into_response()
+    }
+}
+
+fn api_error(error: AppError) -> ApiError {
+    ApiError(error.to_string())
+}
+
+async fn reject_browser_requests(request: Request, next: Next) -> Response {
+    if request.headers().contains_key(header::ORIGIN)
+        || request.headers().contains_key("sec-fetch-site")
+    {
+        return (StatusCode::FORBIDDEN, "Browser requests are not allowed.").into_response();
+    }
+    next.run(request).await
+}
+
+fn private_ipv4() -> Option<Ipv4Addr> {
+    let interfaces = if_addrs::get_if_addrs().ok()?;
+    let mut candidates = Vec::new();
+    for interface in interfaces {
+        if interface.is_loopback() {
+            continue;
+        }
+        let IpAddr::V4(address) = interface.ip() else {
+            continue;
+        };
+        if !is_private_lan(address) {
+            continue;
+        }
+        let name = interface.name.to_ascii_lowercase();
+        let virtual_interface = [
+            "docker", "br-", "veth", "virbr", "incus", "lxc", "tun", "tap", "tailscale", "zt",
+            "wg", "utun", "vmnet", "vbox",
+        ]
+        .iter()
+        .any(|needle| name.contains(needle));
+        if virtual_interface {
+            continue;
+        }
+        let score = if name.starts_with("wl") || name.starts_with("wlan") {
+            3
+        } else if name.starts_with("en") || name.starts_with("eth") {
+            2
+        } else {
+            1
+        };
+        candidates.push((score, address));
+    }
+    candidates.sort_by_key(|(score, address)| (std::cmp::Reverse(*score), *address));
+    candidates.first().map(|(_, address)| *address)
+}
+
+fn is_private_lan(address: Ipv4Addr) -> bool {
+    address.is_private()
+        || address.is_link_local()
+        || (address.octets()[0] == 100 && (64..=127).contains(&address.octets()[1]))
+}
+
+fn hostname() -> String {
+    std::env::var("HOSTNAME")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            std::fs::read_to_string("/etc/hostname")
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        })
+        .unwrap_or_else(|| "growlog".to_string())
+        .chars()
+        .filter(|character| character.is_ascii_alphanumeric() || *character == '-')
+        .take(40)
+        .collect::<String>()
+}
+
+fn build_info(app: &AppHandle, device_id: String) -> PeerInfo {
+    PeerInfo {
+        device_id,
+        name: if cfg!(mobile) {
+            "Android".to_string()
+        } else {
+            hostname()
+        },
+        app_version: app.package_info().version.to_string(),
+        platform: std::env::consts::OS.to_string(),
+    }
+}
+
+async fn handle_info(State(state): State<ServerState>) -> Json<InfoResponse> {
+    let enabled = state
+        .app
+        .try_state::<AppState>()
+        .map(|app_state| {
+            app_state
+                .db
+                .lock()
+                .map(|connection| super::lan_sync_enabled(&connection))
+                .unwrap_or(true)
+        })
+        .unwrap_or(true);
+    Json(InfoResponse {
+        protocol: PROTOCOL_VERSION,
+        server: state.info.clone(),
+        sync_enabled: enabled,
+    })
+}
+
+fn process_sync(
+    app: &AppHandle,
+    info: PeerInfo,
+    request: SyncRequest,
+) -> Result<SyncResponse, AppError> {
+    let state = app
+        .try_state::<AppState>()
+        .ok_or_else(|| AppError::new("state", "Application state is unavailable."))?;
+    let vault_path = state
+        .vault_path
+        .read()
+        .map_err(|_| AppError::new("vault_lock", "The vault path lock is poisoned."))?
+        .clone();
+    let mut connection = state
+        .db
+        .lock()
+        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+    let local_device = store::device_id(&connection)?;
+    if request.client.device_id == local_device {
+        return Err(AppError::new(
+            "validation",
+            "A device cannot synchronize with itself.",
+        ));
+    }
+
+    let summary = store::apply_changes(
+        &mut connection,
+        &vault_path,
+        &local_device,
+        &request.changes,
+    );
+    let (changes, cursor, has_more) =
+        store::feed_changes(&connection, &vault_path, request.since.max(0), &request.client.device_id, 100)?;
+    let ack_seq = request.changes.iter().map(|change| change.seq).max().unwrap_or(0);
+    store::record_peer_state(
+        &connection,
+        &request.client.device_id,
+        &request.client.name,
+        cursor,
+        0,
+    )?;
+
+    state.sync.update_status(|status| {
+        status.state = if summary.rejected.is_empty() {
+            "synced".to_string()
+        } else {
+            "error".to_string()
+        };
+        status.message = if summary.rejected.is_empty() {
+            format!("Synced with {}", request.client.name)
+        } else {
+            format!(
+                "Synced with {} · {} change(s) rejected",
+                request.client.name,
+                summary.rejected.len()
+            )
+        };
+        status.peer_name = Some(request.client.name.clone());
+        status.last_synced_at = Some(crate::time::now_utc());
+        status.server_name = Some(info.name.clone());
+        status.role = "server".to_string();
+    });
+    state.sync.emit_status(app);
+    if summary.applied > 0 || summary.conflicts > 0 {
+        let _ = app.emit(
+            SYNC_UPDATED_EVENT,
+            json!({
+                "applied": summary.applied,
+                "conflicts": summary.conflicts,
+            }),
+        );
+    }
+
+    Ok(SyncResponse {
+        protocol: PROTOCOL_VERSION,
+        server: info,
+        ack_seq,
+        cursor,
+        changes,
+        has_more,
+        rejected: summary
+            .rejected
+            .into_iter()
+            .map(|(id, error)| super::protocol::RejectedChange { id, error })
+            .collect(),
+        server_time: crate::time::now_utc(),
+    })
+}
+
+async fn handle_sync(
+    State(state): State<ServerState>,
+    Json(request): Json<SyncRequest>,
+) -> Result<Json<SyncResponse>, ApiError> {
+    if request.protocol != PROTOCOL_VERSION {
+        return Err(ApiError(format!(
+            "Unsupported sync protocol {}. Expected {}.",
+            request.protocol, PROTOCOL_VERSION
+        )));
+    }
+    if request.changes.len() > 500 {
+        return Err(ApiError("Too many changes in one request.".to_string()));
+    }
+    if request.client.device_id.trim().is_empty() || request.client.name.len() > 80 {
+        return Err(ApiError("Invalid client identity.".to_string()));
+    }
+    let app = state.app.clone();
+    let info = state.info.clone();
+    let response = tokio::task::spawn_blocking(move || process_sync(&app, info, request))
+        .await
+        .map_err(|error| ApiError(format!("Sync worker failed: {error}")))?
+        .map_err(api_error)?;
+    Ok(Json(response))
+}
+
+fn router(state: ServerState) -> Router {
+    Router::new()
+        .route(INFO_PATH, get(handle_info))
+        .route(SYNC_PATH, post(handle_sync))
+        .fallback(|| async { (StatusCode::NOT_FOUND, "Not found") })
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(middleware::from_fn(reject_browser_requests))
+        .layer(middleware::from_fn(|request: Request, next: Next| async move {
+            let mut response = next.run(request).await;
+            response.headers_mut().insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("no-store"),
+            );
+            response.headers_mut().insert(
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            );
+            response
+        }))
+        .with_state(state)
+}
+
+async fn register_mdns(
+    info: &PeerInfo,
+    address: Ipv4Addr,
+    port: u16,
+) -> Result<ServiceDaemon, AppError> {
+    let daemon = ServiceDaemon::new()
+        .map_err(|error| AppError::new("mdns", format!("Cannot start mDNS: {error}")))?;
+    let host = format!("growlog-{}.local.", &info.device_id[..info.device_id.len().min(20)]);
+    let instance = format!("{} on {}", "Growlog", info.name);
+    let service = ServiceInfo::new(
+        SERVICE_TYPE,
+        &instance,
+        &host,
+        address.to_string().as_str(),
+        port,
+        &[
+            ("app".to_string(), "growlog".to_string()),
+            ("protocol".to_string(), PROTOCOL_VERSION.to_string()),
+            ("device".to_string(), info.device_id.clone()),
+            ("name".to_string(), info.name.clone()),
+            ("version".to_string(), info.app_version.clone()),
+        ][..],
+    )
+    .map_err(|error| AppError::new("mdns", format!("Cannot build mDNS service: {error}")))?;
+    daemon
+        .register(service)
+        .map_err(|error| AppError::new("mdns", format!("Cannot advertise Growlog: {error}")))?;
+    Ok(daemon)
+}
+
+async fn bind_server(address: Ipv4Addr) -> Result<tokio::net::TcpListener, AppError> {
+    let preferred = SocketAddr::new(IpAddr::V4(address), super::protocol::DEFAULT_PORT);
+    match tokio::net::TcpListener::bind(preferred).await {
+        Ok(listener) => Ok(listener),
+        Err(error) => {
+            tracing::warn!(
+                %preferred,
+                %error,
+                "Growlog sync port unavailable; choosing an ephemeral port"
+            );
+            let fallback = SocketAddr::new(IpAddr::V4(address), 0);
+            tokio::net::TcpListener::bind(fallback)
+                .await
+                .map_err(|error| AppError::new("network", format!("Cannot bind LAN sync: {error}")))
+        }
+    }
+}
+
+pub async fn run_desktop(
+    app: AppHandle,
+    mut stop: watch::Receiver<bool>,
+) -> Result<(), AppError> {
+    let controller = {
+        let state = app
+            .try_state::<AppState>()
+            .ok_or_else(|| AppError::new("state", "Application state is unavailable."))?;
+        let mut connection = state
+            .db
+            .lock()
+            .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+        store::backfill(&mut connection)?;
+        state.sync.clone()
+    };
+
+    let Some(address) = private_ipv4() else {
+        return Err(AppError::new(
+            "network",
+            "No private Wi-Fi or LAN address was found. Connect this computer to the same Wi-Fi network as your Android device.",
+        ));
+    };
+    let device_id = {
+        let state = app
+            .try_state::<AppState>()
+            .ok_or_else(|| AppError::new("state", "Application state is unavailable."))?;
+        let connection = state
+            .db
+            .lock()
+            .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+        store::device_id(&connection)?
+    };
+    let info = build_info(&app, device_id.clone());
+    let listener = bind_server(address).await?;
+    let port = listener.local_addr()?.port();
+    let mdns = register_mdns(&info, address, port).await?;
+
+    controller.update_status(|status| {
+        status.enabled = true;
+        status.role = "server".to_string();
+        status.state = "synced".to_string();
+        status.device_id = device_id.clone();
+        status.server_name = Some(info.name.clone());
+        status.address = Some(address.to_string());
+        status.port = Some(port);
+        status.message = format!(
+            "LAN sync ready on {}:{} · only reachable on this private network",
+            address, port
+        );
+    });
+    controller.emit_status(&app);
+    tracing::info!(%address, port, "LAN sync server listening");
+
+    let server_state = ServerState {
+        app: app.clone(),
+        info,
+    };
+    let app_router = router(server_state);
+    let mut shutdown = stop.clone();
+    let serve = axum::serve(listener, app_router).with_graceful_shutdown(async move {
+        loop {
+            if *shutdown.borrow() {
+                break;
+            }
+            if shutdown.changed().await.is_err() {
+                break;
+            }
+        }
+    });
+
+    let result = tokio::select! {
+        result = serve => result.map_err(|error| AppError::new("network", format!("LAN sync server error: {error}"))),
+        _ = async {
+            loop {
+                if *stop.borrow() {
+                    break;
+                }
+                if stop.changed().await.is_err() {
+                    break;
+                }
+            }
+        } => Ok(()),
+    };
+
+    let _ = mdns.shutdown();
+    let _ = app.emit(SYNC_STATUS_EVENT, controller.status());
+    result
+}

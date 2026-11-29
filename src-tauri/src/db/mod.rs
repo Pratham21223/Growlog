@@ -15,6 +15,7 @@ pub(crate) fn migrations() -> Migrations<'static> {
         M::up(include_str!("../../migrations/0003_priority_pins.sql")),
         M::up(include_str!("../../migrations/0004_task_sort_order.sql")),
         M::up(include_str!("../../migrations/0005_learning_notes.sql")),
+        M::up(include_str!("../../migrations/0006_lan_sync.sql")),
     ])
 }
 
@@ -24,7 +25,8 @@ pub fn open(path: &Path) -> Result<Connection, AppError> {
     connection.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA foreign_keys = ON;
-         PRAGMA synchronous = NORMAL;",
+         PRAGMA synchronous = NORMAL;
+         PRAGMA recursive_triggers = OFF;",
     )?;
     migrations().to_latest(&mut connection)?;
     Ok(connection)
@@ -65,7 +67,7 @@ mod tests {
         migrations()
             .to_latest(&mut connection)
             .expect("second migration");
-        assert_eq!(schema_version(&connection).expect("schema version"), 5);
+        assert_eq!(schema_version(&connection).expect("schema version"), 6);
     }
 
     #[test]

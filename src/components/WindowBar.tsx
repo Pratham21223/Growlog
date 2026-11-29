@@ -8,6 +8,7 @@ import {
   PanelLeftOpen,
   X,
 } from "lucide-react";
+import { SyncIndicator } from "@/components/SyncIndicator";
 import { cn } from "@/lib/utils";
 
 export function WindowBar({
@@ -106,6 +107,9 @@ export function WindowBar({
         </span>
       </div>
       <div className="flex h-full items-stretch">
+        <div className="flex items-center px-2">
+          <SyncIndicator compact />
+        </div>
         {controls.map(({ label, icon: Icon, onClick, danger }) => (
           <button
             key={label}

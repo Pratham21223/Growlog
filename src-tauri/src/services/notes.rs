@@ -134,7 +134,7 @@ fn normalize_relative(path: &Path) -> String {
         .join("/")
 }
 
-fn split_frontmatter(content: &str) -> (Option<&str>, &str) {
+pub(crate) fn split_frontmatter(content: &str) -> (Option<&str>, &str) {
     if let Some(rest) = content.strip_prefix("---\n")
         && let Some(end) = rest.find("\n---\n")
     {
@@ -195,7 +195,7 @@ fn parse_frontmatter(frontmatter: Option<&str>) -> ParsedFrontmatter {
     parsed
 }
 
-fn render_note(
+pub(crate) fn render_note(
     id: &str,
     title: &str,
     scope_slug: Option<&str>,
@@ -264,6 +264,84 @@ fn reindex(connection: &Connection, id: &str, title: &str, body: &str) -> Result
         params![id, title, body],
     )?;
     Ok(())
+}
+
+/// Validate a vault-relative Markdown path supplied by a sync peer. Rejects
+/// absolute paths, parent traversal, backslashes, and non-Markdown files.
+pub fn validate_note_relative_path(relative: &str) -> Result<String, AppError> {
+    let trimmed = relative.trim();
+    if trimmed.is_empty() || trimmed.len() > 512 || trimmed.contains('\\') {
+        return Err(AppError::new("path", "Invalid Markdown note path."));
+    }
+    if trimmed.starts_with('/') || trimmed.contains(':') {
+        return Err(AppError::new("path", "Note paths must be relative to the vault."));
+    }
+    let path = Path::new(trimmed);
+    let mut depth = 0usize;
+    for component in path.components() {
+        match component {
+            std::path::Component::Normal(value) => {
+                let name = value.to_string_lossy();
+                if name.starts_with('.') {
+                    return Err(AppError::new(
+                        "path",
+                        "Hidden vault paths cannot be synchronized.",
+                    ));
+                }
+                depth += 1;
+            }
+            _ => {
+                return Err(AppError::new(
+                    "path",
+                    "Note paths cannot escape the vault.",
+                ));
+            }
+        }
+    }
+    if depth < 1 || depth > 4 {
+        return Err(AppError::new("path", "Invalid note folder depth."));
+    }
+    if path.extension().and_then(|value| value.to_str()) != Some("md") {
+        return Err(AppError::new("path", "Synchronized notes must be Markdown files."));
+    }
+    Ok(trimmed.replace('\\', "/"))
+}
+
+/// Read the body of a note file, dropping its Growlog frontmatter.
+pub fn read_synced_body(vault_path: &Path, relative: &str) -> Result<String, AppError> {
+    let relative = validate_note_relative_path(relative)?;
+    let absolute = vault_path.join(relative);
+    let content = fs::read_to_string(&absolute)
+        .map_err(|error| AppError::io(format!("Cannot read {}", absolute.display()), error))?;
+    let (_, body) = split_frontmatter(&content);
+    Ok(body.to_string())
+}
+
+/// Write a note received from another device. The path is validated first and
+/// the Markdown frontmatter is regenerated locally so it always matches the
+/// synchronized metadata.
+pub fn write_synced_note(
+    vault_path: &Path,
+    id: &str,
+    title: &str,
+    scope_slug: Option<&str>,
+    created_at: &str,
+    updated_at: &str,
+    archived: bool,
+    body: &str,
+    relative: &str,
+) -> Result<i64, AppError> {
+    let relative = validate_note_relative_path(relative)?;
+    let absolute = vault_path.join(&relative);
+    if let Some(parent) = absolute.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| AppError::io("Cannot create the note folder", error))?;
+    }
+    let markdown = render_note(
+        id, title, scope_slug, created_at, updated_at, archived, body,
+    );
+    atomic_write(&absolute, markdown.as_bytes())?;
+    Ok(mtime_ms(&absolute).unwrap_or(0))
 }
 
 pub fn create_note(

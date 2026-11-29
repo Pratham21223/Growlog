@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Growlog's LAN sync protocol uses plain HTTP only on private Wi-Fi. No
+     public host is configured here; the Rust client validates the discovered
+     server address before connecting. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

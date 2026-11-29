@@ -18,6 +18,7 @@
 - **Keep knowledge** — An editor over real `.md` files, organized by scope, with images, pins, and **Ctrl+K** search.
 - **Stay close** — a pinnable desktop sticky note and **Ctrl+Alt+G** to bring Growlog forward.
 - **Make it yours** — light, dark, and automatic themes.
+- **Sync on your Wi-Fi** — desktop and Android discover each other automatically over mDNS. No pairing, account, code, or IP address. Local-first changes queue while offline and merge when the devices reconnect.
 
 ## Screenshots
 
@@ -63,9 +64,33 @@ cargo test             # Rust tests (from src-tauri)
 npm run tauri build    # build the Debian package
 ```
 
+### Android
+
+Android builds use the same React UI and Rust backend. Install JDK 17, Android SDK
+platform/build-tools 37, NDK 27, and the four Rust Android targets, then:
+
+```bash
+export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+export ANDROID_HOME=$HOME/Android/Sdk
+export NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973
+npm run tauri android build -- --apk
+```
+
+The universal release APK is written under `src-tauri/gen/android/app/build/outputs/apk/`.
+For a one-command build (environment detection, local signing key, copy to
+`dist/releases/` and `~/Downloads/`), use:
+
+```bash
+./scripts/build-android.sh
+```
+
+See [docs/SYNC_AND_ANDROID.md](docs/SYNC_AND_ANDROID.md) for the sync protocol,
+security model, signing, and device-testing notes.
+
 ## Project structure
 
 - `src/` — React UI, pages, and the main, quick-note, and sticky-note windows
-- `src-tauri/` — Rust backend, SQLite schema and migrations, Markdown vault, tray, and shortcuts
+- `src-tauri/` — Rust backend, SQLite schema and migrations, Markdown vault, tray, shortcuts, and LAN sync
+- `src-tauri/gen/android/` — generated Tauri Android project (launcher, permissions, multicast lock)
 - `docs/` — screenshots and technical notes
 - `scripts/` — development and global-hotkey helpers

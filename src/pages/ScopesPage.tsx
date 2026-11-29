@@ -105,7 +105,7 @@ export function ScopesPage() {
   };
 
   return (
-    <div className="mx-auto flex w-full max-w-[1080px] flex-col gap-6 px-6 py-7 lg:px-10 lg:py-9">
+    <div className="mx-auto flex w-full max-w-[1080px] flex-col gap-6 px-4 py-5 sm:px-6 sm:py-7 lg:px-10 lg:py-9">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-faint">

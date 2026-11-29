@@ -7,5 +7,6 @@ pub mod notes;
 pub mod recurrence;
 pub mod scopes;
 pub mod settings;
+pub mod sync;
 pub mod tasks;
 pub mod windows;

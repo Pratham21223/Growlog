@@ -6,14 +6,17 @@ mod integrations;
 mod paths;
 mod services;
 mod state;
+mod sync;
 mod time;
 mod vault;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
+#[cfg(desktop)]
 use tauri::menu::{Menu, MenuItem};
+#[cfg(desktop)]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Manager, WindowEvent};
 use tracing_subscriber::EnvFilter;
@@ -23,12 +26,14 @@ use crate::state::{AppState, ShortcutStatus};
 
 static TRAY_READY: AtomicBool = AtomicBool::new(false);
 
+#[cfg(desktop)]
 fn show_main(app: &tauri::AppHandle) {
     if let Err(error) = commands::windows::show_main_window(app) {
         tracing::warn!("could not show main window: {error}");
     }
 }
 
+#[cfg(desktop)]
 fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Open Growlog", true, None::<&str>)?;
     let new_window = MenuItem::with_id(app, "new", "New window", true, None::<&str>)?;
@@ -92,21 +97,33 @@ pub fn run() {
         .compact()
         .try_init();
 
-    let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Err(error) = commands::windows::show_main_window(app) {
-                tracing::warn!("could not show main window: {error}");
-            }
-        }))
-        .plugin(tauri_plugin_opener::init());
+    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(desktop)]
+    let builder = builder.plugin(
+        tauri_plugin_single_instance::Builder::new()
+            // Keep development and packaged instances independent so both can
+            // run side by side without stealing each other's D-Bus name.
+            .dbus_id(if cfg!(debug_assertions) {
+                "dev.growlog.dev.debug"
+            } else {
+                "dev.growlog"
+            })
+            .callback(|app, _args, _cwd| {
+                if let Err(error) = commands::windows::show_main_window(app) {
+                    tracing::warn!("could not show main window: {error}");
+                }
+            })
+            .build(),
+    );
+
+    #[cfg(all(desktop, not(target_os = "linux")))]
     let builder = builder.plugin(tauri_plugin_global_shortcut::Builder::new().build());
 
     // On Linux the shortcut plugin can only reach X11. Register it when an X11
     // display is available (native X11 or XWayland) so it can serve as a
     // fallback when the desktop does not implement the GlobalShortcuts portal.
-    #[cfg(target_os = "linux")]
+    #[cfg(all(desktop, target_os = "linux"))]
     let builder = if integrations::shortcut::plugin_available() {
         builder.plugin(tauri_plugin_global_shortcut::Builder::new().build())
     } else {
@@ -180,49 +197,75 @@ pub fn run() {
                 }
             };
             tracing::info!(vault = %vault_path.display(), "vault ready");
+            if let Err(error) = sync::store::backfill(&mut connection) {
+                tracing::warn!("sync change-log backfill failed: {error}");
+            }
+            if let Err(error) = sync::store::device_id(&connection) {
+                tracing::warn!("sync device id initialization failed: {error}");
+            }
 
+            let sync_controller = Arc::new(sync::SyncController::new(cfg!(mobile)));
             app.manage(AppState {
                 db: Mutex::new(connection),
                 paths,
                 vault_path: RwLock::new(vault_path),
                 shortcut: Mutex::new(ShortcutStatus::default()),
+                sync: sync_controller,
             });
 
-            commands::windows::ensure_sticky_kwin_rule(app.handle());
+            #[cfg(desktop)]
+            {
+                commands::windows::ensure_sticky_kwin_rule(app.handle());
 
-            let tray_ready = match setup_tray(app.handle()) {
-                Ok(()) => true,
-                Err(error) => {
-                    tracing::warn!("system tray unavailable: {error}");
-                    false
+                let tray_ready = match setup_tray(app.handle()) {
+                    Ok(()) => true,
+                    Err(error) => {
+                        tracing::warn!("system tray unavailable: {error}");
+                        false
+                    }
+                };
+
+                // The main window starts hidden. Growlog launches as a desktop
+                // sticky note; users open the full app from the tray, hotkey, or
+                // the sticky note itself.
+                if let Some(main) = app.get_webview_window("main") {
+                    let _ = main.hide();
                 }
-            };
-
-            // The main window starts hidden. Growlog launches as a desktop
-            // sticky note; users open the full app from the tray, hotkey, or
-            // the sticky note itself.
-            if let Some(main) = app.get_webview_window("main") {
-                let _ = main.hide();
+                if let Err(error) = commands::windows::show_sticky_window(app.handle(), false) {
+                    tracing::warn!("could not show sticky note on startup: {error}");
+                    if let Some(main) = app.get_webview_window("main") {
+                        let _ = main.show();
+                        let _ = main.set_focus();
+                    }
+                } else if !tray_ready {
+                    // Without a tray the sticky note has no quit or restore path;
+                    // keep the main window reachable.
+                    if let Some(main) = app.get_webview_window("main") {
+                        let _ = main.show();
+                    }
+                }
             }
-            if let Err(error) = commands::windows::show_sticky_window(app.handle(), false) {
-                tracing::warn!("could not show sticky note on startup: {error}");
+
+            #[cfg(mobile)]
+            {
                 if let Some(main) = app.get_webview_window("main") {
                     let _ = main.show();
                     let _ = main.set_focus();
                 }
-            } else if !tray_ready {
-                // Without a tray the sticky note has no quit or restore path;
-                // keep the main window reachable.
-                if let Some(main) = app.get_webview_window("main") {
-                    let _ = main.show();
-                }
             }
 
+            #[cfg(desktop)]
             integrations::shortcut::start(app.handle().clone());
+            sync::start(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             commands::health::health_check,
+            commands::sync::get_sync_status,
+            commands::sync::set_lan_sync_enabled,
+            commands::sync::sync_now,
+            commands::sync::list_sync_conflicts,
+            commands::sync::clear_sync_conflicts,
             commands::windows::show_capture,
             commands::windows::hide_capture,
             commands::windows::show_main,

@@ -34,6 +34,7 @@ import {
   type Scope,
 } from "@/lib/api";
 import { navigate, useHashRoute } from "@/lib/router";
+import { isMobile } from "@/lib/platform";
 import { useToast } from "@/lib/toast";
 import { errorCode, errorMessage, cn } from "@/lib/utils";
 import {
@@ -391,7 +392,7 @@ function VaultListPage() {
   const scopes = scopesQuery.data ?? [];
 
   return (
-    <div className="mx-auto flex w-full max-w-[1080px] flex-col gap-5 px-6 py-7 lg:px-10 lg:py-9">
+    <div className="mx-auto flex w-full max-w-[1080px] flex-col gap-5 px-4 py-5 sm:px-6 sm:py-7 lg:px-10 lg:py-9">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-faint">
@@ -851,7 +852,7 @@ function NoteEditorPage({ id }: { id: string }) {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="shrink-0 border-b border-line/70 bg-canvas">
-        <div className="mx-auto flex w-full max-w-[920px] items-center justify-between gap-3 px-6 py-3 lg:px-8">
+        <div className="mx-auto flex w-full max-w-[920px] items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
           <button
             type="button"
             onClick={() => navigate("vault")}
@@ -861,17 +862,19 @@ function NoteEditorPage({ id }: { id: string }) {
             Vault
           </button>
           <div className="flex items-center gap-1.5">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => downloadMutation.mutate()}
-              loading={downloadMutation.isPending}
-              aria-label="Download note as Markdown"
-              title="Download note as Markdown"
-              className="h-8 w-8 px-0"
-            >
-              <Download className="h-3.5 w-3.5" />
-            </Button>
+            {!isMobile ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => downloadMutation.mutate()}
+                loading={downloadMutation.isPending}
+                aria-label="Download note as Markdown"
+                title="Download note as Markdown"
+                className="h-8 w-8 px-0"
+              >
+                <Download className="h-3.5 w-3.5" />
+              </Button>
+            ) : null}
             <Button
               variant="ghost"
               size="sm"
@@ -923,7 +926,7 @@ function NoteEditorPage({ id }: { id: string }) {
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto flex w-full max-w-[920px] flex-col px-6 pb-20 pt-4 lg:px-8 lg:pt-5">
+          <div className="mx-auto flex w-full max-w-[920px] flex-col px-4 pb-20 pt-4 sm:px-6 lg:px-8 lg:pt-5">
           {conflict ? (
             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-warning/30 bg-warning/5 px-3 py-2 text-xs text-warning">
               <AlertTriangle className="h-4 w-4" />
