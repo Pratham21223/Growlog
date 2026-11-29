@@ -423,12 +423,6 @@ export function SearchPalette({
                           name={task.scopeName}
                           color={task.scopeColor}
                         />
-                        {task.carried ? (
-                          <>
-                            <span>·</span>
-                            <span className="text-warning">carried</span>
-                          </>
-                        ) : null}
                       </div>
                     </div>
                   </button>

@@ -225,7 +225,7 @@ export function TodayPage({ name }: { name: string }) {
           {completedToday.length > 0 ? (
             <TaskSection
               title="Completed today"
-              subtitle="Including carried tasks completed today."
+              subtitle="Including tasks completed today."
               tasks={completedToday}
               onToggle={toggleTask}
               onEdit={setEditing}

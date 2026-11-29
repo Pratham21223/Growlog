@@ -489,9 +489,7 @@ export function CalendarPage() {
                           "truncate rounded-md border px-1.5 py-1 text-left text-[10px] leading-4 transition",
                           task.completedAt
                             ? "border-line bg-surface-2/40 text-faint line-through"
-                            : task.carried
-                              ? "border-warning/30 bg-warning/5 text-warning"
-                              : "border-line bg-canvas text-muted hover:border-accent/30 hover:text-ink",
+                            : "border-line bg-canvas text-muted hover:border-accent/30 hover:text-ink",
                         )}
                       >
                         {task.title}

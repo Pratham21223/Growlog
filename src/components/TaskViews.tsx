@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
-  CalendarDays,
   Check,
   Flag,
   Pencil,
@@ -25,14 +24,6 @@ import { PrioritySelect } from "@/components/PrioritySelect";
 import { PRIORITY_COLORS, PRIORITY_LABELS } from "@/lib/priorities";
 import { notifyTasksChanged } from "@/lib/sync";
 import { cn } from "@/lib/utils";
-
-function formatShortDate(value: string) {
-  const date = new Date(`${value}T00:00:00`);
-  return new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-  }).format(date);
-}
 
 function ScopeChip({ task }: { task: Task }) {
   if (!task.scopeName) return null;
@@ -168,22 +159,12 @@ export function TaskRow({
             {task.title}
           </span>
           <ScopeChip task={task} />
-          {task.carried ? (
-            <span className="rounded-full bg-warning/10 px-2 py-0.5 text-[10px] font-medium text-warning">
-              {task.carryForwardDays}d carried
-            </span>
-          ) : carriedLabel ? (
+          {carriedLabel ? (
             <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-medium text-accent-strong">
               completed today
             </span>
           ) : null}
         </div>
-        {task.carried ? (
-          <div className="mt-1 flex items-center gap-1 text-[10px] text-faint">
-            <CalendarDays className="h-3 w-3" />
-            originally {formatShortDate(task.scheduledDate)}
-          </div>
-        ) : null}
       </div>
 
       <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
