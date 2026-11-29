@@ -4,7 +4,7 @@
 
 Growlog is a local-first desktop workspace: a daily task manager with priorities, a calendar, an activity heatmap and streaks, recurring tasks with carry-forward, a global quick-note window, and a plain-Markdown knowledge vault. Everything runs on your machine. There is no account, no cloud, and no telemetry.
 
-**Status: Growlog 0.1.0 — feature-complete desktop release.** The app is built and smoke-tested on Linux. Windows and macOS bundle targets, autostart, and shortcut handling are configured in the tree and exercised by CI; they have not yet been run on those operating systems.
+**Status: Growlog 0.1.1 — feature-complete desktop release.** The app is built and smoke-tested on Linux. Windows and macOS bundle targets, autostart, and shortcut handling are configured in the tree and exercised by CI; they have not yet been run on those operating systems.
 
 ## Highlights
 
@@ -91,7 +91,7 @@ Build and install the Debian package:
 
 ```bash
 npm run tauri build
-sudo apt install ./src-tauri/target/release/bundle/deb/Growlog_0.1.0_amd64.deb
+sudo apt install ./src-tauri/target/release/bundle/deb/Growlog_0.1.1_amd64.deb
 ```
 
 The package installs the `growlog` binary, icons, and desktop entries. Launch **Growlog** from the app menu or run `growlog`.

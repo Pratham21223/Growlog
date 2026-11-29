@@ -1,6 +1,6 @@
 # Growlog — Architecture
 
-> Status: implemented in Growlog 0.1.0. Phase 0 validation notes are retained as historical context.
+> Status: implemented in Growlog 0.1.1. Phase 0 validation notes are retained as historical context.
 > Last updated: 2026-11-28.
 > Product requirements: [`implementation.md`](../implementation.md).
 
@@ -829,7 +829,7 @@ Runs in the background at startup and when the vault screen loads:
    ```json
    {
      "format_version": 1,
-     "app_version": "0.1.0",
+     "app_version": "0.1.1",
      "schema_version": 1,
      "created_at": "2026-11-28T10:15:00Z",
      "vault_path": "/home/user/Growlog"

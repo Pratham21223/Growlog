@@ -1,6 +1,6 @@
 # Growlog — Implementation Roadmap
 
-> Status: complete for the Growlog 0.1.0 desktop release. Linux is validated; Windows and macOS bundle configurations are present but not yet run on those platforms. Deferred items are noted in M9.
+> Status: complete for the Growlog 0.1.1 desktop release. Linux is validated; Windows and macOS bundle configurations are present but not yet run on those platforms. Deferred items are noted in M9.
 > Architecture: [`ARCHITECTURE.md`](./ARCHITECTURE.md).
 > Decisions: [`DECISIONS.md`](./DECISIONS.md).
 
@@ -390,7 +390,7 @@ Definition of done for every milestone:
 
 ## M9 — Polish and release
 
-**Status:** Complete for the Linux/Wayland 0.1.0 release. Search is available as a Ctrl+K task/note palette. The X11 global shortcut remains out of scope because the shipped integration uses the XDG portal.
+**Status:** Complete for the Linux/Wayland 0.1.1 release. Search is available as a Ctrl+K task/note palette. The X11 global shortcut remains out of scope because the shipped integration uses the XDG portal.
 
 **Goal:** Everyday reliability and a distributable Linux build.
 
