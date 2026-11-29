@@ -26,10 +26,7 @@ pub fn get_sync_status(app: tauri::AppHandle, state: State<'_, AppState>) -> Syn
 }
 
 #[tauri::command]
-pub fn set_lan_sync_enabled(
-    app: tauri::AppHandle,
-    enabled: bool,
-) -> Result<SyncStatus, AppError> {
+pub fn set_lan_sync_enabled(app: tauri::AppHandle, enabled: bool) -> Result<SyncStatus, AppError> {
     let status = crate::sync::set_lan_sync_enabled(&app, enabled)?;
     Ok(status)
 }

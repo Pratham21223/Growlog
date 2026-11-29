@@ -56,8 +56,9 @@ fn discover(timeout: Duration) -> Result<DiscoveredServer, AppError> {
                     .into_iter()
                     .find(|address| is_private_lan(*address))
                 else {
-                    last_error = "A Growlog server was found but it is not on a private LAN address."
-                        .to_string();
+                    last_error =
+                        "A Growlog server was found but it is not on a private LAN address."
+                            .to_string();
                     continue;
                 };
                 let name = service
@@ -236,12 +237,8 @@ async fn sync_once(
             .clone();
         let device_id = store::device_id(&connection)?;
 
-        let summary = store::apply_changes(
-            &mut connection,
-            &vault_path,
-            &device_id,
-            &response.changes,
-        );
+        let summary =
+            store::apply_changes(&mut connection, &vault_path, &device_id, &response.changes);
 
         // If the desktop database was reset, its cursor moves backwards. Start
         // from the beginning on the next pass instead of missing changes.
@@ -327,7 +324,6 @@ async fn sync_once(
         has_more: response.has_more,
     })
 }
-
 
 fn run_backfill(app: &AppHandle) -> Result<(), AppError> {
     let state = app
@@ -471,10 +467,8 @@ pub async fn run_mobile(app: AppHandle, mut stop: watch::Receiver<bool>) {
                         } else {
                             "offline".to_string()
                         };
-                        status.message = format!(
-                            "Waiting for Growlog on your Wi-Fi… ({})",
-                            error.message
-                        );
+                        status.message =
+                            format!("Waiting for Growlog on your Wi-Fi… ({})", error.message);
                         status.peer_name = None;
                     });
                     controller.emit_status(&app);

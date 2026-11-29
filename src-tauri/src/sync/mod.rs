@@ -83,7 +83,12 @@ impl SyncController {
     }
 
     pub fn start_desktop(&self, app: &AppHandle) {
-        if self.desktop_stop.lock().map(|value| value.is_some()).unwrap_or(false) {
+        if self
+            .desktop_stop
+            .lock()
+            .map(|value| value.is_some())
+            .unwrap_or(false)
+        {
             return;
         }
         let (stop, receiver) = watch::channel(false);
@@ -114,7 +119,12 @@ impl SyncController {
     }
 
     pub fn start_client(&self, app: &AppHandle) {
-        if self.client_stop.lock().map(|value| value.is_some()).unwrap_or(false) {
+        if self
+            .client_stop
+            .lock()
+            .map(|value| value.is_some())
+            .unwrap_or(false)
+        {
             return;
         }
         let (stop, receiver) = watch::channel(false);
@@ -155,10 +165,7 @@ pub fn lan_sync_enabled(connection: &rusqlite::Connection) -> bool {
         .unwrap_or(true)
 }
 
-pub fn set_lan_sync_enabled(
-    app: &AppHandle,
-    enabled: bool,
-) -> Result<SyncStatus, AppError> {
+pub fn set_lan_sync_enabled(app: &AppHandle, enabled: bool) -> Result<SyncStatus, AppError> {
     let state = app
         .try_state::<AppState>()
         .ok_or_else(|| AppError::new("state", "Application state is unavailable."))?;

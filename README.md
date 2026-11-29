@@ -16,6 +16,7 @@
 - **Build momentum** — a 365-day activity heatmap, streaks, and weekly and monthly completion stats.
 - **Capture fast** — open a Markdown quick note from anywhere with **Ctrl+Alt+N**.
 - **Keep knowledge** — An editor over real `.md` files, organized by scope, with images, pins, and **Ctrl+K** search.
+- **Open Markdown anywhere** — use Growlog from the desktop file manager or Android “Open with”; external notes are imported into the vault.
 - **Stay close** — a pinnable desktop sticky note and **Ctrl+Alt+G** to bring Growlog forward.
 - **Make it yours** — light, dark, and automatic themes.
 - **Sync on your Wi-Fi** — desktop and Android discover each other automatically. Local-first changes queue while offline and merge when the devices reconnect.

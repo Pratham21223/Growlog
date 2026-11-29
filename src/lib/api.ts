@@ -482,3 +482,7 @@ export function listSyncConflicts(limit = 20) {
 export function clearSyncConflicts() {
   return invoke<number>("clear_sync_conflicts");
 }
+
+export function takePendingOpenNote() {
+  return invoke<string | null>("take_pending_open_note");
+}

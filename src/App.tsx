@@ -22,7 +22,7 @@ import {
   Sun,
   SunMoon,
 } from "lucide-react";
-import { refreshSchedule } from "@/lib/api";
+import { refreshSchedule, takePendingOpenNote } from "@/lib/api";
 import { navigate, useHashRoute, type PageKey } from "@/lib/router";
 import { ThemeProvider, useTheme } from "@/lib/theme";
 import { ToastProvider, useToast } from "@/lib/toast";
@@ -287,6 +287,34 @@ function Shell() {
       localStorage.setItem(SIDEBAR_KEY, open ? "0" : "1");
       return !open;
     });
+  }, []);
+
+  useEffect(() => {
+    let disposed = false;
+    const openNote = (id: string) => {
+      if (!disposed) navigate("vault", { note: id });
+    };
+    const checkPending = () => {
+      void takePendingOpenNote()
+        .then((id) => {
+          if (id) openNote(id);
+        })
+        .catch(() => undefined);
+    };
+    checkPending();
+    const unlisten = listen<string>("growlog:open-note", (event) => {
+      if (event.payload) openNote(event.payload);
+    });
+    // Android delivers VIEW intents through MainActivity. Poll the small
+    // handoff file so an already-running app opens the selected note.
+    const timer = isMobile
+      ? window.setInterval(checkPending, 1500)
+      : undefined;
+    return () => {
+      disposed = true;
+      if (timer) window.clearInterval(timer);
+      void unlisten.then((dispose) => dispose());
+    };
   }, []);
 
   useEffect(() => {

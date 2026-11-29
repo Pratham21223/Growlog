@@ -43,18 +43,16 @@ fn clean(value: &str, limit: usize) -> bool {
 fn valid_id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 80
-        && value
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || character == '-' || character == '_')
+        && value.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '-' || character == '_'
+        })
 }
 
 pub fn meta_get(connection: &Connection, key: &str) -> Result<Option<String>, AppError> {
     Ok(connection
-        .query_row(
-            "SELECT value FROM sync_meta WHERE key = ?1",
-            [key],
-            |row| row.get(0),
-        )
+        .query_row("SELECT value FROM sync_meta WHERE key = ?1", [key], |row| {
+            row.get(0)
+        })
         .optional()?)
 }
 
@@ -90,10 +88,7 @@ pub fn backfill(connection: &mut Connection) -> Result<usize, AppError> {
 
     let mut inserted = 0usize;
 
-    inserted += transaction.execute(
-        "UPDATE scopes SET rev = 1 WHERE rev = 0",
-        [],
-    )?;
+    inserted += transaction.execute("UPDATE scopes SET rev = 1 WHERE rev = 0", [])?;
     inserted += transaction.execute(
         "INSERT INTO sync_changes
             (id, device_id, entity_type, entity_id, revision, base_revision, deleted, payload, created_at)
@@ -112,10 +107,7 @@ pub fn backfill(connection: &mut Connection) -> Result<usize, AppError> {
         [],
     )?;
 
-    inserted += transaction.execute(
-        "UPDATE recurrence_rules SET rev = 1 WHERE rev = 0",
-        [],
-    )?;
+    inserted += transaction.execute("UPDATE recurrence_rules SET rev = 1 WHERE rev = 0", [])?;
     inserted += transaction.execute(
         "INSERT INTO sync_changes
             (id, device_id, entity_type, entity_id, revision, base_revision, deleted, payload, created_at)
@@ -177,10 +169,7 @@ pub fn backfill(connection: &mut Connection) -> Result<usize, AppError> {
         [],
     )?;
 
-    inserted += transaction.execute(
-        "UPDATE attachments SET rev = 1 WHERE rev = 0",
-        [],
-    )?;
+    inserted += transaction.execute("UPDATE attachments SET rev = 1 WHERE rev = 0", [])?;
     inserted += transaction.execute(
         "INSERT INTO sync_changes
             (id, device_id, entity_type, entity_id, revision, base_revision, deleted, payload, created_at)
@@ -217,7 +206,10 @@ pub fn count_conflicts(connection: &Connection) -> i64 {
         .unwrap_or(0)
 }
 
-pub fn list_conflicts(connection: &Connection, limit: i64) -> Result<Vec<SyncConflictSummary>, AppError> {
+pub fn list_conflicts(
+    connection: &Connection,
+    limit: i64,
+) -> Result<Vec<SyncConflictSummary>, AppError> {
     let mut statement = connection.prepare(
         "SELECT id, entity_type, entity_id, local_revision, remote_revision, created_at
          FROM sync_conflicts ORDER BY created_at DESC LIMIT ?1",
@@ -360,7 +352,10 @@ fn enrich_change(
                 .ok_or_else(|| AppError::new("validation", "Note change has no file path."))?;
             let body = note_service::read_synced_body(vault_path, path)?;
             if body.len() > MAX_NOTE_BYTES {
-                return Err(AppError::new("validation", "Note is too large to synchronize."));
+                return Err(AppError::new(
+                    "validation",
+                    "Note is too large to synchronize.",
+                ));
             }
             change.data["body"] = Value::String(body);
         }
@@ -432,7 +427,9 @@ pub fn pending_changes(
         let mut change = row?;
         match enrich_change(connection, vault_path, &mut change) {
             Ok(()) => {
-                let size = serde_json::to_vec(&change).map(|value| value.len()).unwrap_or(0);
+                let size = serde_json::to_vec(&change)
+                    .map(|value| value.len())
+                    .unwrap_or(0);
                 if !changes.is_empty() && batch_bytes + size > MAX_BATCH_BYTES {
                     // Leave this change and everything after it for the next
                     // request so the client can make progress without a 413.
@@ -473,24 +470,21 @@ pub fn feed_changes(
          WHERE seq > ?1 AND seq <= ?2 AND device_id != ?3
          ORDER BY seq ASC LIMIT ?4",
     )?;
-    let rows = statement.query_map(
-        params![since, upper, exclude_device, limit],
-        |row| {
-            let payload: String = row.get(8)?;
-            Ok(SyncChange {
-                seq: row.get(0)?,
-                id: row.get(1)?,
-                device_id: row.get(2)?,
-                entity_type: row.get(3)?,
-                entity_id: row.get(4)?,
-                revision: row.get(5)?,
-                base_revision: row.get(6)?,
-                deleted: row.get::<_, i64>(7)? != 0,
-                data: serde_json::from_str(&payload).unwrap_or(Value::Null),
-                updated_at: row.get(9)?,
-            })
-        },
-    )?;
+    let rows = statement.query_map(params![since, upper, exclude_device, limit], |row| {
+        let payload: String = row.get(8)?;
+        Ok(SyncChange {
+            seq: row.get(0)?,
+            id: row.get(1)?,
+            device_id: row.get(2)?,
+            entity_type: row.get(3)?,
+            entity_id: row.get(4)?,
+            revision: row.get(5)?,
+            base_revision: row.get(6)?,
+            deleted: row.get::<_, i64>(7)? != 0,
+            data: serde_json::from_str(&payload).unwrap_or(Value::Null),
+            updated_at: row.get(9)?,
+        })
+    })?;
     let mut changes = Vec::with_capacity(limit as usize);
     let mut cursor = since;
     let mut batch_bytes = 0usize;
@@ -498,7 +492,9 @@ pub fn feed_changes(
         let mut change = row?;
         match enrich_change(connection, vault_path, &mut change) {
             Ok(()) => {
-                let size = serde_json::to_vec(&change).map(|value| value.len()).unwrap_or(0);
+                let size = serde_json::to_vec(&change)
+                    .map(|value| value.len())
+                    .unwrap_or(0);
                 if !changes.is_empty() && batch_bytes + size > MAX_BATCH_BYTES {
                     break;
                 }
@@ -858,11 +854,9 @@ fn ensure_recurrence_id(connection: &Connection, value: Option<&str>) -> Option<
     value
         .filter(|id| {
             connection
-                .query_row(
-                    "SELECT 1 FROM recurrence_rules WHERE id = ?1",
-                    [id],
-                    |_| Ok(()),
-                )
+                .query_row("SELECT 1 FROM recurrence_rules WHERE id = ?1", [id], |_| {
+                    Ok(())
+                })
                 .optional()
                 .ok()
                 .flatten()
@@ -891,7 +885,10 @@ fn unique_scope_name(connection: &Connection, name: &str, id: &str) -> Result<St
             return Ok(candidate);
         }
     }
-    Err(AppError::new("conflict", "Could not allocate a scope name."))
+    Err(AppError::new(
+        "conflict",
+        "Could not allocate a scope name.",
+    ))
 }
 
 fn unique_scope_slug(connection: &Connection, slug: &str, id: &str) -> Result<String, AppError> {
@@ -914,7 +911,10 @@ fn unique_scope_slug(connection: &Connection, slug: &str, id: &str) -> Result<St
             return Ok(candidate);
         }
     }
-    Err(AppError::new("conflict", "Could not allocate a scope folder."))
+    Err(AppError::new(
+        "conflict",
+        "Could not allocate a scope folder.",
+    ))
 }
 
 fn apply_scope(connection: &Connection, change: &SyncChange, data: &Value) -> Result<(), AppError> {
@@ -924,13 +924,18 @@ fn apply_scope(connection: &Connection, change: &SyncChange, data: &Value) -> Re
         .and_then(Value::as_str)
         .ok_or_else(|| AppError::new("validation", "Scope has no name."))?;
     let name = scope_domain::validate_name(name)?;
-    let description =
-        scope_domain::validate_description(data.get("description").and_then(Value::as_str).unwrap_or(""))?;
-    let color =
-        scope_domain::validate_color(data.get("color").and_then(Value::as_str).unwrap_or("#2e7d4f"))?;
-    let icon = scope_domain::validate_icon(
-        data.get("icon").and_then(Value::as_str).unwrap_or("folder"),
+    let description = scope_domain::validate_description(
+        data.get("description")
+            .and_then(Value::as_str)
+            .unwrap_or(""),
     )?;
+    let color = scope_domain::validate_color(
+        data.get("color")
+            .and_then(Value::as_str)
+            .unwrap_or("#2e7d4f"),
+    )?;
+    let icon =
+        scope_domain::validate_icon(data.get("icon").and_then(Value::as_str).unwrap_or("folder"))?;
     let slug = data
         .get("slug")
         .and_then(Value::as_str)
@@ -941,7 +946,8 @@ fn apply_scope(connection: &Connection, change: &SyncChange, data: &Value) -> Re
         .get("createdAt")
         .and_then(Value::as_str)
         .filter(|value| clean(value, 40))
-        .map(str::to_string).unwrap_or_else(now_utc);
+        .map(str::to_string)
+        .unwrap_or_else(now_utc);
     let updated = data
         .get("updatedAt")
         .and_then(Value::as_str)
@@ -960,7 +966,16 @@ fn apply_scope(connection: &Connection, change: &SyncChange, data: &Value) -> Re
         connection.execute(
             "UPDATE scopes SET name = ?1, slug = ?2, description = ?3, color = ?4,
                     icon = ?5, updated_at = ?6, rev = ?7 WHERE id = ?8",
-            params![name, slug, description, color, icon, updated, change.revision, id],
+            params![
+                name,
+                slug,
+                description,
+                color,
+                icon,
+                updated,
+                change.revision,
+                id
+            ],
         )?;
     } else {
         let name = unique_scope_name(connection, &name, id)?;
@@ -969,7 +984,17 @@ fn apply_scope(connection: &Connection, change: &SyncChange, data: &Value) -> Re
             "INSERT INTO scopes
                 (id, name, slug, description, color, icon, created_at, updated_at, rev)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![id, name, slug, description, color, icon, created, updated, change.revision],
+            params![
+                id,
+                name,
+                slug,
+                description,
+                color,
+                icon,
+                created,
+                updated,
+                change.revision
+            ],
         )?;
     }
     Ok(())
@@ -1007,9 +1032,7 @@ fn apply_recurrence(
         .ok_or_else(|| AppError::new("validation", "Recurrence has no start date."))?;
     let start_date = crate::domain::date::validate_date(start_date)?;
     let end_date = match data.get("endDate").and_then(Value::as_str) {
-        Some(value) if !value.is_empty() => {
-            Some(crate::domain::date::validate_date(value)?)
-        }
+        Some(value) if !value.is_empty() => Some(crate::domain::date::validate_date(value)?),
         _ => None,
     };
     if let Some(end) = &end_date
@@ -1031,16 +1054,15 @@ fn apply_recurrence(
         .map(|value| value.as_bool().unwrap_or_else(|| value.as_i64() == Some(1)))
         .unwrap_or(true);
     let generated_through = match data.get("generatedThrough").and_then(Value::as_str) {
-        Some(value) if !value.is_empty() => {
-            Some(crate::domain::date::validate_date(value)?)
-        }
+        Some(value) if !value.is_empty() => Some(crate::domain::date::validate_date(value)?),
         _ => None,
     };
     let created = data
         .get("createdAt")
         .and_then(Value::as_str)
         .filter(|value| clean(value, 40))
-        .map(str::to_string).unwrap_or_else(now_utc);
+        .map(str::to_string)
+        .unwrap_or_else(now_utc);
     let updated = data
         .get("updatedAt")
         .and_then(Value::as_str)
@@ -1152,8 +1174,10 @@ fn apply_task(connection: &Connection, change: &SyncChange, data: &Value) -> Res
     }
 
     let scope_id = ensure_scope_id(connection, data.get("scopeId").and_then(Value::as_str));
-    let recurrence_id =
-        ensure_recurrence_id(connection, data.get("recurrenceRuleId").and_then(Value::as_str));
+    let recurrence_id = ensure_recurrence_id(
+        connection,
+        data.get("recurrenceRuleId").and_then(Value::as_str),
+    );
     let completed_at = data
         .get("completedAt")
         .and_then(Value::as_str)
@@ -1178,7 +1202,8 @@ fn apply_task(connection: &Connection, change: &SyncChange, data: &Value) -> Res
         .get("createdAt")
         .and_then(Value::as_str)
         .filter(|value| clean(value, 40))
-        .map(str::to_string).unwrap_or_else(now_utc);
+        .map(str::to_string)
+        .unwrap_or_else(now_utc);
     let updated = data
         .get("updatedAt")
         .and_then(Value::as_str)
@@ -1271,7 +1296,10 @@ fn unique_note_path(
             return Ok(candidate);
         }
     }
-    Err(AppError::new("conflict", "Could not allocate a note file name."))
+    Err(AppError::new(
+        "conflict",
+        "Could not allocate a note file name.",
+    ))
 }
 
 fn bool_field(data: &Value, key: &str) -> bool {
@@ -1280,7 +1308,12 @@ fn bool_field(data: &Value, key: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn apply_note(connection: &Connection, vault_path: &Path, change: &SyncChange, data: &Value) -> Result<(), AppError> {
+fn apply_note(
+    connection: &Connection,
+    vault_path: &Path,
+    change: &SyncChange,
+    data: &Value,
+) -> Result<(), AppError> {
     let id = change.entity_id.as_str();
     let title = data
         .get("title")
@@ -1289,7 +1322,10 @@ fn apply_note(connection: &Connection, vault_path: &Path, change: &SyncChange, d
         .unwrap_or("Untitled note");
     let body = data.get("body").and_then(Value::as_str).unwrap_or("");
     if body.len() > MAX_NOTE_BYTES {
-        return Err(AppError::new("validation", "Note is too large to synchronize."));
+        return Err(AppError::new(
+            "validation",
+            "Note is too large to synchronize.",
+        ));
     }
     let preferred = data
         .get("filePath")
@@ -1307,7 +1343,8 @@ fn apply_note(connection: &Connection, vault_path: &Path, change: &SyncChange, d
         .get("createdAt")
         .and_then(Value::as_str)
         .filter(|value| clean(value, 40))
-        .map(str::to_string).unwrap_or_else(now_utc);
+        .map(str::to_string)
+        .unwrap_or_else(now_utc);
     let updated = data
         .get("updatedAt")
         .and_then(Value::as_str)
@@ -1340,7 +1377,9 @@ fn apply_note(connection: &Connection, vault_path: &Path, change: &SyncChange, d
     )?;
 
     let old_path: Option<String> = connection
-        .query_row("SELECT file_path FROM notes WHERE id = ?1", [id], |row| row.get(0))
+        .query_row("SELECT file_path FROM notes WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
         .optional()?;
     connection.execute(
         "INSERT INTO notes
@@ -1441,7 +1480,8 @@ fn apply_attachment(
         .get("createdAt")
         .and_then(Value::as_str)
         .filter(|value| clean(value, 40))
-        .map(str::to_string).unwrap_or_else(now_utc);
+        .map(str::to_string)
+        .unwrap_or_else(now_utc);
 
     let absolute = vault_path.join(path);
     if let Some(parent) = absolute.parent() {
@@ -1529,11 +1569,15 @@ fn apply_delete(
             if attachments.is_dir() {
                 let trash_root = vault_path.join(".trash");
                 let stamp = chrono::Local::now().format("%Y-%m-%dT%H-%M-%S");
-                let target = trash_root.join(format!("{stamp}-sync-{}-attachments", change.entity_id));
+                let target =
+                    trash_root.join(format!("{stamp}-sync-{}-attachments", change.entity_id));
                 let _ = fs::create_dir_all(&trash_root);
                 let _ = fs::rename(&attachments, target);
             }
-            connection.execute("DELETE FROM notes_fts WHERE note_id = ?1", [&change.entity_id])?;
+            connection.execute(
+                "DELETE FROM notes_fts WHERE note_id = ?1",
+                [&change.entity_id],
+            )?;
             connection.execute("DELETE FROM notes WHERE id = ?1", [&change.entity_id])?;
         }
         "attachment" => {
@@ -1549,10 +1593,7 @@ fn apply_delete(
                         .and_then(Value::as_str)
                         .map(str::to_string)
                 });
-            connection.execute(
-                "DELETE FROM attachments WHERE id = ?1",
-                [&change.entity_id],
-            )?;
+            connection.execute("DELETE FROM attachments WHERE id = ?1", [&change.entity_id])?;
             if let Some(path) = file_path
                 && valid_relative_path(&path).is_ok()
             {
@@ -1601,7 +1642,12 @@ fn transaction_apply(
 
     let result = (|| -> Result<&'static str, AppError> {
         let data = normalize_remote_payload(change);
-        let current = load_current(&transaction, vault_path, &change.entity_type, &change.entity_id)?;
+        let current = load_current(
+            &transaction,
+            vault_path,
+            &change.entity_type,
+            &change.entity_id,
+        )?;
 
         if change.deleted {
             let Some(current) = current else {
@@ -1732,7 +1778,9 @@ pub fn apply_changes(
     let mut summary = ApplySummary::default();
     for change in changes {
         if let Err(error) = validate_change(change, local_device) {
-            summary.rejected.push((change.id.clone(), error.to_string()));
+            summary
+                .rejected
+                .push((change.id.clone(), error.to_string()));
             continue;
         }
         let duplicate: bool = connection
@@ -1766,7 +1814,9 @@ pub fn apply_changes(
                     entity = %change.entity_id,
                     "rejected remote change: {error}"
                 );
-                summary.rejected.push((change.id.clone(), error.to_string()));
+                summary
+                    .rejected
+                    .push((change.id.clone(), error.to_string()));
             }
         }
     }
@@ -1818,7 +1868,9 @@ mod tests {
             )
             .expect("complete");
         let revision: i64 = connection
-            .query_row("SELECT rev FROM tasks WHERE id = 'task-1'", [], |row| row.get(0))
+            .query_row("SELECT rev FROM tasks WHERE id = 'task-1'", [], |row| {
+                row.get(0)
+            })
             .expect("revision");
         assert_eq!(revision, 2);
 
@@ -1930,12 +1982,20 @@ mod tests {
         )
         .expect("attachment");
 
-        let summary = exchange(&left, left_vault.path(), "device-left", &mut right, right_vault.path());
+        let summary = exchange(
+            &left,
+            left_vault.path(),
+            "device-left",
+            &mut right,
+            right_vault.path(),
+        );
         assert_eq!(summary.applied, 4, "scope, task, note, attachment");
         assert!(summary.rejected.is_empty());
 
         let synced_task: String = right
-            .query_row("SELECT title FROM tasks WHERE id = ?1", [&task.id], |row| row.get(0))
+            .query_row("SELECT title FROM tasks WHERE id = ?1", [&task.id], |row| {
+                row.get(0)
+            })
             .expect("task copied");
         assert_eq!(synced_task, "Solve graphs");
         let note_body = note_service::read_synced_body(right_vault.path(), "cp/graph-theory.md")
@@ -1945,7 +2005,13 @@ mod tests {
         assert!(copied_attachment.is_file());
 
         // Replaying the same change feed is a no-op.
-        let summary = exchange(&left, left_vault.path(), "device-left", &mut right, right_vault.path());
+        let summary = exchange(
+            &left,
+            left_vault.path(),
+            "device-left",
+            &mut right,
+            right_vault.path(),
+        );
         assert_eq!(summary.applied, 0);
         let task_count: i64 = right
             .query_row("SELECT COUNT(*) FROM tasks", [], |row| row.get(0))
@@ -1954,19 +2020,39 @@ mod tests {
 
         // A local edit on the right arrives back on the left as a normal update.
         crate::db::repositories::tasks::set_completed(&right, &task.id, true).expect("complete");
-        let summary = exchange(&right, right_vault.path(), "device-right", &mut left, left_vault.path());
+        let summary = exchange(
+            &right,
+            right_vault.path(),
+            "device-right",
+            &mut left,
+            left_vault.path(),
+        );
         assert_eq!(summary.applied, 1);
         let completed: Option<String> = left
-            .query_row("SELECT completed_at FROM tasks WHERE id = ?1", [&task.id], |row| row.get(0))
+            .query_row(
+                "SELECT completed_at FROM tasks WHERE id = ?1",
+                [&task.id],
+                |row| row.get(0),
+            )
             .expect("completion copied");
         assert!(completed.is_some());
 
         // Deleting the task produces a tombstone.
         crate::db::repositories::tasks::delete(&left, &task.id).expect("delete");
-        let summary = exchange(&left, left_vault.path(), "device-left", &mut right, right_vault.path());
+        let summary = exchange(
+            &left,
+            left_vault.path(),
+            "device-left",
+            &mut right,
+            right_vault.path(),
+        );
         assert!(summary.applied >= 1);
         let remaining: i64 = right
-            .query_row("SELECT COUNT(*) FROM tasks WHERE id = ?1", [&task.id], |row| row.get(0))
+            .query_row(
+                "SELECT COUNT(*) FROM tasks WHERE id = ?1",
+                [&task.id],
+                |row| row.get(0),
+            )
             .expect("deleted");
         assert_eq!(remaining, 0);
     }
@@ -2003,9 +2089,16 @@ mod tests {
         )
         .expect("save body");
 
-        let summary = exchange(&left, left_vault.path(), "device-left", &mut right, right_vault.path());
+        let summary = exchange(
+            &left,
+            left_vault.path(),
+            "device-left",
+            &mut right,
+            right_vault.path(),
+        );
         eprintln!("IMAGE SYNC: {summary:?}");
-        let detail = note_service::read_note(&right, right_vault.path(), &note.id).expect("read right");
+        let detail =
+            note_service::read_note(&right, right_vault.path(), &note.id).expect("read right");
         assert!(detail.body.contains(attachment.markdown.as_str()));
         let image = note_service::read_note_image(
             &right,
@@ -2023,31 +2116,48 @@ mod tests {
         let today = crate::time::today_local();
         let task = crate::db::repositories::tasks::create(&left, "Original", None, &today, 0)
             .expect("task");
-        exchange(&left, left_vault.path(), "device-left", &mut right, right_vault.path());
+        exchange(
+            &left,
+            left_vault.path(),
+            "device-left",
+            &mut right,
+            right_vault.path(),
+        );
 
-        crate::db::repositories::tasks::update(
-            &left, &task.id, "Left edit", None, &today, 0,
-        )
-        .expect("left edit");
-        crate::db::repositories::tasks::update(
-            &right, &task.id, "Right edit", None, &today, 0,
-        )
-        .expect("right edit");
+        crate::db::repositories::tasks::update(&left, &task.id, "Left edit", None, &today, 0)
+            .expect("left edit");
+        crate::db::repositories::tasks::update(&right, &task.id, "Right edit", None, &today, 0)
+            .expect("right edit");
 
-        let left_to_right = exchange(&left, left_vault.path(), "device-left", &mut right, right_vault.path());
-        let right_to_left = exchange(&right, right_vault.path(), "device-right", &mut left, left_vault.path());
+        let left_to_right = exchange(
+            &left,
+            left_vault.path(),
+            "device-left",
+            &mut right,
+            right_vault.path(),
+        );
+        let right_to_left = exchange(
+            &right,
+            right_vault.path(),
+            "device-right",
+            &mut left,
+            left_vault.path(),
+        );
         assert_eq!(left_to_right.conflicts + right_to_left.conflicts, 2);
 
         let left_title: String = left
-            .query_row("SELECT title FROM tasks WHERE id = ?1", [&task.id], |row| row.get(0))
+            .query_row("SELECT title FROM tasks WHERE id = ?1", [&task.id], |row| {
+                row.get(0)
+            })
             .expect("left title");
         let right_title: String = right
-            .query_row("SELECT title FROM tasks WHERE id = ?1", [&task.id], |row| row.get(0))
+            .query_row("SELECT title FROM tasks WHERE id = ?1", [&task.id], |row| {
+                row.get(0)
+            })
             .expect("right title");
         assert_eq!(left_title, right_title, "both devices converge");
         assert!(left_title == "Left edit" || left_title == "Right edit");
         assert_eq!(count_conflicts(&left), 1);
         assert_eq!(count_conflicts(&right), 1);
     }
-
 }

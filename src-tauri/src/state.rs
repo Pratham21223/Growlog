@@ -36,4 +36,5 @@ pub struct AppState {
     pub vault_path: RwLock<PathBuf>,
     pub shortcut: Mutex<ShortcutStatus>,
     pub sync: Arc<SyncController>,
+    pub pending_open_note: Mutex<Option<String>>,
 }

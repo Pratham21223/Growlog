@@ -97,6 +97,20 @@ pub fn run() {
         .compact()
         .try_init();
 
+    let startup_paths: Vec<PathBuf> = std::env::args_os()
+        .skip(1)
+        .map(PathBuf::from)
+        .filter(|path| {
+            matches!(
+                path.extension()
+                    .and_then(|value| value.to_str())
+                    .map(|value| value.to_ascii_lowercase())
+                    .as_deref(),
+                Some("md" | "markdown")
+            )
+        })
+        .collect();
+
     let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
 
     #[cfg(desktop)]
@@ -109,9 +123,27 @@ pub fn run() {
             } else {
                 "dev.growlog"
             })
-            .callback(|app, _args, _cwd| {
-                if let Err(error) = commands::windows::show_main_window(app) {
-                    tracing::warn!("could not show main window: {error}");
+            .callback(|app, args, cwd| {
+                let mut paths = Vec::new();
+                for arg in args {
+                    let path = PathBuf::from(arg);
+                    let path = if path.is_absolute() {
+                        path
+                    } else {
+                        PathBuf::from(&cwd).join(path)
+                    };
+                    if path.extension().and_then(|value| value.to_str()).is_some_and(|ext| {
+                        matches!(ext.to_ascii_lowercase().as_str(), "md" | "markdown")
+                    }) {
+                        paths.push(path);
+                    }
+                }
+                if paths.is_empty() {
+                    if let Err(error) = commands::windows::show_main_window(app) {
+                        tracing::warn!("could not show main window: {error}");
+                    }
+                } else {
+                    commands::open::queue_open_paths(app, &paths);
                 }
             })
             .build(),
@@ -154,7 +186,7 @@ pub fn run() {
                 }
             }
         })
-        .setup(|app| {
+        .setup(move |app| {
             let paths = paths::AppPaths::discover(app.handle())?;
             match services::backup::apply_pending_restore(&paths.app_data_dir) {
                 Ok(Some(message)) => tracing::info!("{message}"),
@@ -211,6 +243,7 @@ pub fn run() {
                 vault_path: RwLock::new(vault_path),
                 shortcut: Mutex::new(ShortcutStatus::default()),
                 sync: sync_controller,
+                pending_open_note: Mutex::new(None),
             });
 
             #[cfg(desktop)]
@@ -257,6 +290,7 @@ pub fn run() {
             #[cfg(desktop)]
             integrations::shortcut::start(app.handle().clone());
             sync::start(app.handle());
+            commands::open::queue_open_paths(app.handle(), &startup_paths);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -266,6 +300,7 @@ pub fn run() {
             commands::sync::sync_now,
             commands::sync::list_sync_conflicts,
             commands::sync::clear_sync_conflicts,
+            commands::open::take_pending_open_note,
             commands::windows::show_capture,
             commands::windows::hide_capture,
             commands::windows::show_main,

@@ -4,6 +4,7 @@ pub mod backup;
 pub mod capture;
 pub mod health;
 pub mod notes;
+pub mod open;
 pub mod recurrence;
 pub mod scopes;
 pub mod settings;

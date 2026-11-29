@@ -1,11 +1,11 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
+use axum::extract::DefaultBodyLimit;
 use axum::extract::{Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::extract::DefaultBodyLimit;
 use axum::{Json, Router};
 use mdns_sd::{ServiceDaemon, ServiceInfo};
 use serde::Serialize;
@@ -75,8 +75,20 @@ fn private_ipv4() -> Option<Ipv4Addr> {
         }
         let name = interface.name.to_ascii_lowercase();
         let virtual_interface = [
-            "docker", "br-", "veth", "virbr", "incus", "lxc", "tun", "tap", "tailscale", "zt",
-            "wg", "utun", "vmnet", "vbox",
+            "docker",
+            "br-",
+            "veth",
+            "virbr",
+            "incus",
+            "lxc",
+            "tun",
+            "tap",
+            "tailscale",
+            "zt",
+            "wg",
+            "utun",
+            "vmnet",
+            "vbox",
         ]
         .iter()
         .any(|needle| name.contains(needle));
@@ -182,9 +194,19 @@ fn process_sync(
         &local_device,
         &request.changes,
     );
-    let (changes, cursor, has_more) =
-        store::feed_changes(&connection, &vault_path, request.since.max(0), &request.client.device_id, 100)?;
-    let ack_seq = request.changes.iter().map(|change| change.seq).max().unwrap_or(0);
+    let (changes, cursor, has_more) = store::feed_changes(
+        &connection,
+        &vault_path,
+        request.since.max(0),
+        &request.client.device_id,
+        100,
+    )?;
+    let ack_seq = request
+        .changes
+        .iter()
+        .map(|change| change.seq)
+        .max()
+        .unwrap_or(0);
     store::record_peer_state(
         &connection,
         &request.client.device_id,
@@ -221,6 +243,14 @@ fn process_sync(
                 "applied": summary.applied,
                 "conflicts": summary.conflicts,
             }),
+        );
+        // The sync event only reaches the webview that owns the server. Emit
+        // the normal task-change broadcast as well so the sticky note and any
+        // other open window refresh immediately, even when the main window is
+        // hidden in the tray.
+        let _ = app.emit(
+            "growlog:tasks-changed",
+            json!({ "source": "lan-sync" }),
         );
     }
 
@@ -272,18 +302,19 @@ fn router(state: ServerState) -> Router {
         .fallback(|| async { (StatusCode::NOT_FOUND, "Not found") })
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(middleware::from_fn(reject_browser_requests))
-        .layer(middleware::from_fn(|request: Request, next: Next| async move {
-            let mut response = next.run(request).await;
-            response.headers_mut().insert(
-                header::CACHE_CONTROL,
-                HeaderValue::from_static("no-store"),
-            );
-            response.headers_mut().insert(
-                header::X_CONTENT_TYPE_OPTIONS,
-                HeaderValue::from_static("nosniff"),
-            );
-            response
-        }))
+        .layer(middleware::from_fn(
+            |request: Request, next: Next| async move {
+                let mut response = next.run(request).await;
+                response
+                    .headers_mut()
+                    .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                response.headers_mut().insert(
+                    header::X_CONTENT_TYPE_OPTIONS,
+                    HeaderValue::from_static("nosniff"),
+                );
+                response
+            },
+        ))
         .with_state(state)
 }
 
@@ -294,7 +325,10 @@ async fn register_mdns(
 ) -> Result<ServiceDaemon, AppError> {
     let daemon = ServiceDaemon::new()
         .map_err(|error| AppError::new("mdns", format!("Cannot start mDNS: {error}")))?;
-    let host = format!("growlog-{}.local.", &info.device_id[..info.device_id.len().min(20)]);
+    let host = format!(
+        "growlog-{}.local.",
+        &info.device_id[..info.device_id.len().min(20)]
+    );
     let instance = format!("{} on {}", "Growlog", info.name);
     let service = ServiceInfo::new(
         SERVICE_TYPE,
@@ -335,10 +369,7 @@ async fn bind_server(address: Ipv4Addr) -> Result<tokio::net::TcpListener, AppEr
     }
 }
 
-pub async fn run_desktop(
-    app: AppHandle,
-    mut stop: watch::Receiver<bool>,
-) -> Result<(), AppError> {
+pub async fn run_desktop(app: AppHandle, mut stop: watch::Receiver<bool>) -> Result<(), AppError> {
     let controller = {
         let state = app
             .try_state::<AppState>()

@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use tauri::{Emitter, Manager};
 #[cfg(desktop)]
 use tauri::{PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
-use tauri::{Emitter, Manager};
 
 use crate::db::repositories::settings as settings_repo;
 use crate::state::AppState;
@@ -402,13 +402,19 @@ pub fn open_app_window(_app: tauri::AppHandle) -> Result<(), AppError> {
 #[cfg(mobile)]
 #[tauri::command]
 pub fn hide_capture(_app: tauri::AppHandle) -> Result<(), AppError> {
-    Err(AppError::new("unsupported", "The quick-note window is desktop-only."))
+    Err(AppError::new(
+        "unsupported",
+        "The quick-note window is desktop-only.",
+    ))
 }
 
 #[cfg(mobile)]
 #[tauri::command]
 pub fn hide_sticky_note(_app: tauri::AppHandle) -> Result<(), AppError> {
-    Err(AppError::new("unsupported", "The sticky note is desktop-only."))
+    Err(AppError::new(
+        "unsupported",
+        "The sticky note is desktop-only.",
+    ))
 }
 
 /// Opens another full Growlog window. All windows share the same backend and

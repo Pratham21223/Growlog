@@ -92,7 +92,8 @@
       "deb": {
         "files": {
           "/usr/share/applications/dev.growlog.desktop": "linux/dev.growlog.desktop"
-        }
+        },
+        "desktopTemplate": "linux/Growlog.desktop"
       },
       "appimage": {
         "files": {
@@ -103,6 +104,18 @@
     "android": {
       "minSdkVersion": 24,
       "versionCode": 2
-    }
+    },
+    "fileAssociations": [
+      {
+        "ext": [
+          "md",
+          "markdown"
+        ],
+        "name": "Markdown note",
+        "description": "Markdown note",
+        "role": "Editor",
+        "mimeType": "text/markdown"
+      }
+    ]
   }
 }
