@@ -52,6 +52,7 @@ import {
 import { ScopeSelect } from "@/components/ScopeSelect";
 import { ScopeIcon } from "@/components/ScopeIcon";
 import { SelectMenu } from "@/components/SelectMenu";
+import { ContinueReadingPrompt } from "@/components/ContinueReadingPrompt";
 
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -553,10 +554,15 @@ function NoteEditorPage({ id }: { id: string }) {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(true);
+  const [continueReading, setContinueReading] = useState<{
+    top: number;
+    heading: string;
+  } | null>(null);
   const editorRef = useRef<WysiwygEditorHandle>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrollSaveTimerRef = useRef<number | null>(null);
-  const scrollRestoredRef = useRef(false);
+  const suppressScrollSaveRef = useRef(false);
+  const userScrolledRef = useRef(false);
   const latestRef = useRef({ title: "", body: "", modifiedAt, dirty, saving });
   const dirtyRef = useRef(dirty);
   const currentNoteIdRef = useRef(id);
@@ -584,52 +590,133 @@ function NoteEditorPage({ id }: { id: string }) {
     localStorage.setItem("growlog-last-note", id);
   }, [id]);
 
-  // Remember where reading stopped in each note and restore it on return.
+  // Notes open at the top. If a previous position exists, offer to continue
+  // instead of silently jumping down the page.
   useEffect(() => {
     const scroll = scrollRef.current;
     if (!scroll) return;
 
     const key = `growlog-note-scroll:${id}`;
-    const stored = Number(localStorage.getItem(key) ?? "0");
-    const saved = Number.isFinite(stored) && stored > 0 ? stored : 0;
-    let attempts = 0;
-    let restoreTimer = 0;
-
-    scrollRestoredRef.current = false;
-    const restore = () => {
-      const max = Math.max(0, scroll.scrollHeight - scroll.clientHeight);
-      if (saved > 0 && max < saved && attempts < 30) {
-        attempts += 1;
-        restoreTimer = window.setTimeout(restore, 50);
-        return;
+    const raw = localStorage.getItem(key);
+    let saved: { top: number; heading: string } | null = null;
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (typeof parsed === "number") {
+          saved = { top: parsed, heading: "" };
+        } else if (
+          parsed &&
+          typeof parsed === "object" &&
+          typeof (parsed as { top?: unknown }).top === "number"
+        ) {
+          const value = parsed as { top: number; heading?: unknown };
+          saved = {
+            top: value.top,
+            heading: typeof value.heading === "string" ? value.heading : "",
+          };
+        }
+      } catch {
+        const numeric = Number(raw);
+        if (Number.isFinite(numeric)) saved = { top: numeric, heading: "" };
       }
-      scroll.scrollTop = Math.min(saved, max);
-      scrollRestoredRef.current = true;
+    }
+
+    setContinueReading(saved && saved.top > 24 ? saved : null);
+    suppressScrollSaveRef.current = true;
+    userScrolledRef.current = false;
+    scroll.scrollTop = 0;
+    const releaseTimer = window.setTimeout(() => {
+      scroll.scrollTop = 0;
+      suppressScrollSaveRef.current = false;
+    }, 160);
+
+    const headingAt = (top: number) => {
+      const scrollRect = scroll.getBoundingClientRect();
+      let heading = "";
+      scroll
+        .querySelectorAll<HTMLElement>(
+          ".ProseMirror h1, .ProseMirror h2, .ProseMirror h3",
+        )
+        .forEach((element) => {
+          const elementTop =
+            element.getBoundingClientRect().top -
+            scrollRect.top +
+            scroll.scrollTop;
+          if (elementTop <= top + 96) {
+            heading = element.textContent?.trim() || heading;
+          }
+        });
+      return heading;
     };
-    restoreTimer = window.setTimeout(restore, 40);
 
     const onScroll = () => {
-      if (!scrollRestoredRef.current) return;
+      if (suppressScrollSaveRef.current) return;
+      userScrolledRef.current = true;
+      if (scroll.scrollTop > 40) {
+        setContinueReading((current) => (current ? null : current));
+      }
       if (scrollSaveTimerRef.current) {
         window.clearTimeout(scrollSaveTimerRef.current);
       }
       scrollSaveTimerRef.current = window.setTimeout(() => {
-        localStorage.setItem(key, String(Math.round(scroll.scrollTop)));
-      }, 120);
+        const top = Math.round(scroll.scrollTop);
+        if (top <= 24) {
+          localStorage.removeItem(key);
+          return;
+        }
+        localStorage.setItem(
+          key,
+          JSON.stringify({ top, heading: headingAt(top) }),
+        );
+      }, 140);
     };
     scroll.addEventListener("scroll", onScroll, { passive: true });
 
     return () => {
-      window.clearTimeout(restoreTimer);
+      window.clearTimeout(releaseTimer);
       if (scrollSaveTimerRef.current) {
         window.clearTimeout(scrollSaveTimerRef.current);
       }
       scroll.removeEventListener("scroll", onScroll);
-      if (scrollRestoredRef.current) {
-        localStorage.setItem(key, String(Math.round(scroll.scrollTop)));
+      if (userScrolledRef.current && !suppressScrollSaveRef.current) {
+        const top = Math.round(scroll.scrollTop);
+        if (top > 24) {
+          localStorage.setItem(
+            key,
+            JSON.stringify({ top, heading: headingAt(top) }),
+          );
+        } else {
+          localStorage.removeItem(key);
+        }
       }
     };
   }, [id]);
+
+  const continueReadingAt = () => {
+    const scroll = scrollRef.current;
+    if (!scroll || !continueReading) return;
+    const max = Math.max(0, scroll.scrollHeight - scroll.clientHeight);
+    suppressScrollSaveRef.current = true;
+    scroll.scrollTo({
+      top: Math.min(continueReading.top, max),
+      behavior: "smooth",
+    });
+    setContinueReading(null);
+    window.setTimeout(() => {
+      suppressScrollSaveRef.current = false;
+    }, 350);
+  };
+
+  const startOverReading = () => {
+    const scroll = scrollRef.current;
+    localStorage.removeItem(`growlog-note-scroll:${id}`);
+    suppressScrollSaveRef.current = true;
+    scroll?.scrollTo({ top: 0, behavior: "auto" });
+    setContinueReading(null);
+    window.setTimeout(() => {
+      suppressScrollSaveRef.current = false;
+    }, 120);
+  };
 
   useEffect(() => {
     const detail = detailQuery.data;
@@ -1005,6 +1092,18 @@ function NoteEditorPage({ id }: { id: string }) {
           {error ? (
             <div className="rounded-xl border border-danger/25 bg-danger/5 px-3 py-2 text-xs text-danger">
               {error}
+            </div>
+          ) : null}
+
+          {continueReading ? (
+            <div className="mb-4">
+              <ContinueReadingPrompt
+                noteTitle={title}
+                section={continueReading.heading}
+                onContinue={continueReadingAt}
+                onStartOver={startOverReading}
+                onDismiss={startOverReading}
+              />
             </div>
           ) : null}
 
