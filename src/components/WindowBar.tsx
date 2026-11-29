@@ -6,10 +6,8 @@ import {
   Minus,
   PanelLeftClose,
   PanelLeftOpen,
-  Plus,
   X,
 } from "lucide-react";
-import { openAppWindow } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
 export function WindowBar({
@@ -99,15 +97,6 @@ export function WindowBar({
           ) : (
             <PanelLeftOpen className="h-3.5 w-3.5" />
           )}
-        </button>
-        <button
-          type="button"
-          onClick={() => void openAppWindow().catch(() => undefined)}
-          aria-label="New window"
-          title="New window"
-          className="flex h-7 w-7 items-center justify-center rounded-lg text-faint transition hover:bg-surface-2 hover:text-ink"
-        >
-          <Plus className="h-3.5 w-3.5" />
         </button>
         <span
           data-tauri-drag-region

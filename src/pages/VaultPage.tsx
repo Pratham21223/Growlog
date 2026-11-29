@@ -52,7 +52,6 @@ import {
 import { ScopeSelect } from "@/components/ScopeSelect";
 import { ScopeIcon } from "@/components/ScopeIcon";
 import { SelectMenu } from "@/components/SelectMenu";
-import { NoteScrollRail } from "@/components/NoteScrollRail";
 
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -556,7 +555,6 @@ function NoteEditorPage({ id }: { id: string }) {
   const [editing, setEditing] = useState(true);
   const editorRef = useRef<WysiwygEditorHandle>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const noteBodyRef = useRef<HTMLDivElement>(null);
   const scrollSaveTimerRef = useRef<number | null>(null);
   const scrollRestoredRef = useRef(false);
   const latestRef = useRef({ title: "", body: "", modifiedAt, dirty, saving });
@@ -580,6 +578,10 @@ function NoteEditorPage({ id }: { id: string }) {
 
   useEffect(() => {
     setEditing(true);
+  }, [id]);
+
+  useEffect(() => {
+    localStorage.setItem("growlog-last-note", id);
   }, [id]);
 
   // Remember where reading stopped in each note and restore it on return.
@@ -842,6 +844,7 @@ function NoteEditorPage({ id }: { id: string }) {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["notes"] });
       void queryClient.invalidateQueries({ queryKey: ["today"] });
+      localStorage.removeItem("growlog-last-note");
       pushToast("Note moved to the vault trash.", "success");
       navigate("vault");
     },
@@ -969,11 +972,7 @@ function NoteEditorPage({ id }: { id: string }) {
         </div>
       </header>
 
-      <div className="relative min-h-0 flex-1">
-        <div
-          ref={scrollRef}
-          className="vault-scroll h-full min-h-0 overflow-y-auto"
-        >
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto flex w-full max-w-[920px] flex-col px-6 pb-20 pt-4 lg:px-8 lg:pt-5">
           {conflict ? (
             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-warning/30 bg-warning/5 px-3 py-2 text-xs text-warning">
@@ -1084,7 +1083,7 @@ function NoteEditorPage({ id }: { id: string }) {
 
           <hr className="mt-5 border-0 border-t border-line/70" />
 
-          <div className="mt-6" ref={noteBodyRef}>
+          <div className="mt-6">
             <WysiwygEditor
                 ref={editorRef}
                 defaultValue={body}
@@ -1108,8 +1107,6 @@ function NoteEditorPage({ id }: { id: string }) {
             />
           </div>
         </div>
-      </div>
-      <NoteScrollRail scrollRef={scrollRef} contentRef={noteBodyRef} />
     </div>
 
     <Dialog
@@ -1180,8 +1177,19 @@ export function PinnedNotes({
   );
 }
 
+let vaultResumeHandled = false;
+
 export function VaultPage() {
   const { query } = useHashRoute();
   const noteId = query.get("note");
+
+  useEffect(() => {
+    if (vaultResumeHandled) return;
+    vaultResumeHandled = true;
+    if (noteId || query.get("scope")) return;
+    const lastNote = localStorage.getItem("growlog-last-note");
+    if (lastNote) navigate("vault", { note: lastNote });
+  }, [noteId, query]);
+
   return noteId ? <NoteEditorPage id={noteId} /> : <VaultListPage />;
 }
