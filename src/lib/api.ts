@@ -221,6 +221,10 @@ export function showMainWindow() {
   return invoke<void>("show_main");
 }
 
+export function openAppWindow() {
+  return invoke<void>("open_app_window");
+}
+
 export function hideStickyWindow() {
   return invoke<void>("hide_sticky_note");
 }
