@@ -355,14 +355,6 @@ pub fn show_main_window(app: &tauri::AppHandle) -> Result<(), AppError> {
     Ok(())
 }
 
-pub fn collapse_to_sticky(app: &tauri::AppHandle) -> Result<(), AppError> {
-    show_sticky_window(app, true)?;
-    if let Some(main) = app.get_webview_window("main") {
-        main.hide()?;
-    }
-    Ok(())
-}
-
 /// Opens another full Growlog window. All windows share the same backend and
 /// database; each one is an independent app surface.
 #[tauri::command]
@@ -431,11 +423,6 @@ pub fn hide_capture(app: tauri::AppHandle) -> Result<(), AppError> {
 #[tauri::command]
 pub fn show_main(app: tauri::AppHandle) -> Result<(), AppError> {
     show_main_window(&app)
-}
-
-#[tauri::command]
-pub fn collapse_to_sticky_note(app: tauri::AppHandle) -> Result<(), AppError> {
-    collapse_to_sticky(&app)
 }
 
 #[tauri::command]

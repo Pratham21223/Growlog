@@ -1,4 +1,11 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -22,20 +29,40 @@ import { todayISO } from "@/lib/dates";
 import { isCurrentWindow, listenForTaskChanges, notifyTasksChanged } from "@/lib/sync";
 import { cn } from "@/lib/utils";
 import { TodayPage } from "@/pages/TodayPage";
-import { CalendarPage } from "@/pages/CalendarPage";
-import { ActivityPage } from "@/pages/ActivityPage";
-import { RecurringPage } from "@/pages/RecurringPage";
-import { ScopesPage } from "@/pages/ScopesPage";
 import { Spinner } from "@/components/ui";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { SearchPalette } from "@/components/SearchPalette";
 import { NamePrompt } from "@/components/NamePrompt";
 import { WindowBar } from "@/components/WindowBar";
 
+const CalendarPage = lazy(() =>
+  import("@/pages/CalendarPage").then((module) => ({
+    default: module.CalendarPage,
+  })),
+);
+const ActivityPage = lazy(() =>
+  import("@/pages/ActivityPage").then((module) => ({
+    default: module.ActivityPage,
+  })),
+);
+const RecurringPage = lazy(() =>
+  import("@/pages/RecurringPage").then((module) => ({
+    default: module.RecurringPage,
+  })),
+);
+const ScopesPage = lazy(() =>
+  import("@/pages/ScopesPage").then((module) => ({
+    default: module.ScopesPage,
+  })),
+);
+const SettingsPage = lazy(() =>
+  import("@/pages/SettingsPage").then((module) => ({
+    default: module.SettingsPage,
+  })),
+);
 const VaultPage = lazy(() =>
   import("@/pages/VaultPage").then((module) => ({ default: module.VaultPage })),
 );
-import { SettingsPage } from "@/pages/SettingsPage";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -374,7 +401,15 @@ function Shell() {
             </button>
           ) : null}
           <main className="min-w-0 flex-1 overflow-y-auto">
-            <Page page={page} name={name} onNameChange={saveName} />
+            <Suspense
+              fallback={
+                <div className="mx-auto w-full max-w-[900px] px-6 py-8">
+                  <Spinner />
+                </div>
+              }
+            >
+              <Page page={page} name={name} onNameChange={saveName} />
+            </Suspense>
           </main>
         </div>
       </div>

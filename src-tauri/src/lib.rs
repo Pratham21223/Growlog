@@ -180,9 +180,6 @@ pub fn run() {
                 }
             };
             tracing::info!(vault = %vault_path.display(), "vault ready");
-            if let Err(error) = services::notes::reconcile_vault(&connection, &vault_path) {
-                tracing::warn!("vault reconciliation failed: {error}");
-            }
 
             app.manage(AppState {
                 db: Mutex::new(connection),
@@ -230,7 +227,6 @@ pub fn run() {
             commands::windows::hide_capture,
             commands::windows::show_main,
             commands::windows::open_app_window,
-            commands::windows::collapse_to_sticky_note,
             commands::windows::hide_sticky_note,
             commands::windows::get_sticky_pinned,
             commands::windows::set_sticky_pinned,
