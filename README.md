@@ -8,16 +8,16 @@ Growlog is a local-first desktop workspace: a daily task manager with priorities
 
 ## Highlights
 
-- **Today** — a task-only view with a personal greeting, a rerollable thought of the day, priority flags, and carry-forward work from earlier dates.
+- **Today** — a task-only view with a personal greeting, a rerollable thought of the day, priority flags, carry-forward work, drag-to-reorder tasks, and double-click editing.
 - **Calendar** — day, week, and month views over the same task data, with a live completion strip for the selected day, week, and month.
 - **Activity** — a rolling 365-day contribution heatmap ending today, daily details, and current/longest streaks.
 - **Recurring tasks** — daily or selected-weekday rules that generate independent occurrences. Pause, resume, or stop a rule without losing history.
 - **Quick note** — press **Ctrl+Alt+N** (**Cmd+Alt+N** on macOS) from anywhere, write in a WYSIWYG Markdown editor, choose an optional scope, and save. **Ctrl+Alt+G** brings the main window forward. Both are listed in Settings.
-- **Knowledge vault** — real `.md` files in scope folders, WYSIWYG editing, pinned notes, recently viewed notes, inline images, trash, and reconciliation with files edited elsewhere.
+- **Knowledge vault** — real `.md` files in scope folders, WYSIWYG editing with Notion-style block drag/reorder, pinned notes, recently viewed notes, inline images, trash, and reconciliation with files edited elsewhere.
 - **Search** — press **Ctrl+K** to search task titles and note content from anywhere.
 - **Collapsible sidebar** — toggle it with **Ctrl+B**, the titlebar button, or the handle on its edge. The choice persists.
 - **Backups** — local ZIP backups of the database, vault, attachments, and trash, with a staged restore flow and per-backup deletion.
-- **Desktop integration** — custom titlebar, rounded transparent window frame, system tray, close-to-tray, start-at-login, editable display name, light/dark themes, and text-size presets (Medium is 110%).
+- **Desktop integration** — custom titlebar, rounded transparent window frame, system tray, start-at-login, a desktop-layer sticky-note task widget when closing or minimizing (not always-on-top and hidden from the taskbar), with pending and completed tasks, editable display name, light/dark themes, and text-size presets (Medium is 110%).
 
 ## Stack
 
@@ -141,6 +141,30 @@ journalctl --user --since '5 minutes ago' | grep GlobalShortcuts
 
 AppImages may need their desktop entry integrated before the portal can identify them. The `.deb` package is the recommended Linux install.
 
+### Hotkeys not working after downloading?
+
+The portable Linux tarball and some AppImages do not install the
+`dev.growlog.desktop` file the Wayland portal needs, so the shortcut session is
+rejected even though Growlog runs. Run the repair script for your platform:
+
+```bash
+# Linux (installs the portal entry, checks the portal/KDE, repairs autostart)
+./scripts/fix-hotkeys-linux.sh
+
+# macOS (checks the login item, quarantine, and restarts the app)
+./scripts/fix-hotkeys-macos.sh
+```
+
+On Windows, use the PowerShell script or double-click the batch wrapper:
+
+```bat
+scripts\fix-hotkeys-windows.bat
+```
+
+Add `--restart` (Linux/macOS) or `-Restart` (Windows) if Growlog is already
+running and needs to re-register the shortcuts. Full diagnostics and manual
+checks are in [`docs/HOTKEYS.md`](docs/HOTKEYS.md).
+
 ## Privacy and data ownership
 
 - No account, telemetry, analytics, cloud, or external API.
@@ -156,7 +180,7 @@ src/                 React app, pages, components, styles
 src/capture.tsx      Independent quick-note window entry
 src-tauri/           Rust backend, SQLite, vault, portal, tray, packaging
 docs/                Architecture, decisions, roadmap
-scripts/             Dev portal helpers
+scripts/             Dev portal helpers and global-hotkey repair scripts
 ```
 
 ## License

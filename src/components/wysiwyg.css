@@ -342,3 +342,20 @@
 .wysiwyg-readonly .crepe-placeholder::before {
   display: none;
 }
+
+
+/* Pointer-based block reordering feedback. */
+.block-drop-indicator {
+  position: fixed;
+  z-index: 90;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--growlog-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--growlog-accent) 18%, transparent);
+  pointer-events: none;
+}
+
+.block-drag-source {
+  opacity: 0.35;
+  transition: opacity 120ms ease;
+}

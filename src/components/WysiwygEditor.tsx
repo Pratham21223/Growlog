@@ -9,6 +9,7 @@ import {
 import { Crepe } from "@milkdown/crepe";
 import { Milkdown, MilkdownProvider, useEditor } from "@milkdown/react";
 import { editorViewCtx } from "@milkdown/kit/core";
+import type { EditorView } from "@milkdown/kit/prose/view";
 import { insertImageCommand } from "@milkdown/kit/preset/commonmark";
 import { callCommand } from "@milkdown/kit/utils";
 import "@milkdown/crepe/theme/common/style.css";
@@ -66,6 +67,7 @@ const EditorInner = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>(
     const errorRef = useRef(onUploadError);
     const readOnlyRef = useRef(readOnly);
     const crepeRef = useRef<Crepe | null>(null);
+    const containerRef = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
       onChangeRef.current = onChange;
@@ -129,6 +131,260 @@ const EditorInner = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>(
       [resetKey],
     );
 
+    // Notion-style block reordering. Crepe's built-in handle uses native
+    // HTML5 drag events, which are unreliable once the pointer leaves the
+    // source block. This pointer-based layer keeps the drag alive on the
+    // window, shows an insertion line, and moves the ProseMirror node on drop.
+    useEffect(() => {
+      const container = containerRef.current;
+      if (!container) return;
+
+      let activeCleanup: (() => void) | null = null;
+
+      const directBlocks = (root: HTMLElement) =>
+        Array.from(root.children).filter(
+          (element): element is HTMLElement =>
+            element instanceof HTMLElement &&
+            !element.classList.contains("ProseMirror-widget") &&
+            !element.classList.contains("ProseMirror-gapcursor") &&
+            !element.classList.contains("block-drop-indicator"),
+        );
+
+      const findScrollParent = (element: HTMLElement) => {
+        let parent = element.parentElement;
+        while (parent) {
+          const overflow = window.getComputedStyle(parent).overflowY;
+          if (overflow === "auto" || overflow === "scroll") return parent;
+          parent = parent.parentElement;
+        }
+        return null;
+      };
+
+      const moveBlock = (view: EditorView, from: number, to: number) => {
+        const doc = view.state.doc;
+        if (from < 0 || from >= doc.childCount) return;
+        if (to === from || to === from + 1) return;
+
+        let start = 0;
+        for (let index = 0; index < from; index += 1) {
+          start += doc.child(index).nodeSize;
+        }
+        const node = doc.child(from);
+        let insertAt = 0;
+        for (let index = 0; index < Math.min(to, doc.childCount); index += 1) {
+          insertAt += doc.child(index).nodeSize;
+        }
+        if (to >= doc.childCount) insertAt = doc.content.size;
+        if (insertAt > start) insertAt -= node.nodeSize;
+
+        const transaction = view.state.tr
+          .delete(start, start + node.nodeSize)
+          .insert(insertAt, node);
+        view.dispatch(transaction.scrollIntoView());
+        view.focus();
+      };
+
+      const onPointerDown = (event: PointerEvent) => {
+        if (event.button !== 0 || readOnlyRef.current) return;
+        const target = event.target as HTMLElement | null;
+        const handle = target?.closest(".milkdown-block-handle");
+        if (!(handle instanceof HTMLElement) || !target) return;
+        const operations = handle.querySelectorAll(".operation-item");
+        const dragOperation = operations.item(operations.length - 1);
+        if (!dragOperation || !dragOperation.contains(target)) return;
+
+        event.preventDefault();
+        event.stopPropagation();
+        try {
+          container.setPointerCapture(event.pointerId);
+        } catch {
+          // Pointer capture is best-effort; window listeners still handle the drag.
+        }
+
+        const editorRoot = container.querySelector(".ProseMirror");
+        if (!(editorRoot instanceof HTMLElement)) return;
+        let blocks = directBlocks(editorRoot);
+        if (blocks.length === 0) return;
+
+        const handleRect = handle.getBoundingClientRect();
+        const probeY = handleRect.top + Math.min(12, handleRect.height / 2);
+        let sourceIndex = blocks.findIndex((block) => {
+          const rect = block.getBoundingClientRect();
+          return probeY >= rect.top && probeY <= rect.bottom;
+        });
+        if (sourceIndex < 0) {
+          sourceIndex = blocks.reduce((nearest, block, index) => {
+            const rect = block.getBoundingClientRect();
+            const distance = Math.abs(rect.top + rect.height / 2 - probeY);
+            return distance < nearest.distance ? { index, distance } : nearest;
+          }, { index: 0, distance: Number.POSITIVE_INFINITY }).index;
+        }
+        const source = blocks[sourceIndex];
+        if (!source) return;
+
+        const startX = event.clientX;
+        const startY = event.clientY;
+        const scroller = findScrollParent(editorRoot);
+        let dragging = false;
+        let lastX = event.clientX;
+        let lastY = event.clientY;
+        let targetIndex = sourceIndex;
+        let indicator: HTMLDivElement | null = null;
+        let scrollFrame = 0;
+
+        const placeIndicator = () => {
+          if (!indicator) return;
+          blocks = directBlocks(editorRoot);
+          const editorRect = editorRoot.getBoundingClientRect();
+          const top =
+            targetIndex < blocks.length
+              ? blocks[targetIndex].getBoundingClientRect().top - 2
+              : blocks.length > 0
+                ? blocks[blocks.length - 1].getBoundingClientRect().bottom
+                : editorRect.top;
+          indicator.style.top = `${Math.round(top)}px`;
+          indicator.style.left = `${Math.round(editorRect.left)}px`;
+          indicator.style.width = `${Math.round(editorRect.width)}px`;
+        };
+
+        const updateTarget = (clientY: number) => {
+          blocks = directBlocks(editorRoot);
+          const index = blocks.findIndex((block) => {
+            const rect = block.getBoundingClientRect();
+            return clientY < rect.top + rect.height / 2;
+          });
+          targetIndex = index < 0 ? blocks.length : index;
+          placeIndicator();
+        };
+
+        const autoScroll = () => {
+          if (!dragging || !scroller) return;
+          const rect = scroller.getBoundingClientRect();
+          const edge = 52;
+          if (lastY < rect.top + edge) {
+            scroller.scrollTop = Math.max(0, scroller.scrollTop - 12);
+            updateTarget(lastY);
+          } else if (lastY > rect.bottom - edge) {
+            scroller.scrollTop = Math.min(
+              scroller.scrollHeight,
+              scroller.scrollTop + 12,
+            );
+            updateTarget(lastY);
+          }
+          scrollFrame = window.requestAnimationFrame(autoScroll);
+        };
+
+        const cleanup = () => {
+          window.removeEventListener("pointermove", onPointerMove);
+          window.removeEventListener("pointerup", onPointerUp);
+          window.removeEventListener("pointercancel", onPointerCancel);
+          window.removeEventListener("keydown", onKeyDown, true);
+          try {
+            if (container.hasPointerCapture(event.pointerId)) {
+              container.releasePointerCapture(event.pointerId);
+            }
+          } catch {
+            // The pointer may already be released.
+          }
+          window.cancelAnimationFrame(scrollFrame);
+          scrollFrame = 0;
+          indicator?.remove();
+          indicator = null;
+          source.classList.remove("block-drag-source");
+          document.body.style.userSelect = "";
+          document.body.style.cursor = "";
+          activeCleanup = null;
+        };
+
+        const finish = (commit: boolean) => {
+          if (!dragging) {
+            cleanup();
+            return;
+          }
+          const from = sourceIndex;
+          const to = targetIndex;
+          cleanup();
+          if (!commit) return;
+          const editor = get();
+          editor?.action((ctx) => {
+            const view = ctx.get(editorViewCtx);
+            moveBlock(view, from, to);
+          });
+        };
+
+        const onPointerMove = (moveEvent: PointerEvent) => {
+          lastX = moveEvent.clientX;
+          lastY = moveEvent.clientY;
+          if (!dragging) {
+            if (
+              Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) <
+              4
+            ) {
+              return;
+            }
+            dragging = true;
+            source.classList.add("block-drag-source");
+            document.body.style.userSelect = "none";
+            document.body.style.cursor = "grabbing";
+            indicator = document.createElement("div");
+            indicator.className = "block-drop-indicator";
+            document.body.appendChild(indicator);
+            scrollFrame = window.requestAnimationFrame(autoScroll);
+          }
+          moveEvent.preventDefault();
+          updateTarget(lastY);
+        };
+
+        const isInsideEditor = () => {
+          const editorRect = editorRoot.getBoundingClientRect();
+          const boundary = scroller?.getBoundingClientRect() ?? editorRect;
+          return (
+            lastX >= editorRect.left - 48 &&
+            lastX <= editorRect.right + 12 &&
+            lastY >= boundary.top &&
+            lastY <= boundary.bottom
+          );
+        };
+
+        const onPointerUp = (event: PointerEvent) => {
+          event.preventDefault();
+          finish(isInsideEditor());
+        };
+
+        const onPointerCancel = () => finish(false);
+
+        const onKeyDown = (keyEvent: KeyboardEvent) => {
+          if (keyEvent.key === "Escape") {
+            keyEvent.preventDefault();
+            finish(false);
+          }
+        };
+
+        activeCleanup = cleanup;
+        window.addEventListener("pointermove", onPointerMove, { passive: false });
+        window.addEventListener("pointerup", onPointerUp);
+        window.addEventListener("pointercancel", onPointerCancel);
+        window.addEventListener("keydown", onKeyDown, true);
+      };
+
+      const onDragStart = (event: globalThis.DragEvent) => {
+        const target = event.target as HTMLElement | null;
+        if (target?.closest(".milkdown-block-handle")) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      };
+
+      container.addEventListener("pointerdown", onPointerDown, true);
+      container.addEventListener("dragstart", onDragStart, true);
+
+      return () => {
+        activeCleanup?.();
+        container.removeEventListener("pointerdown", onPointerDown, true);
+        container.removeEventListener("dragstart", onDragStart, true);
+      };
+    }, [get]);
+
     const insertImage = (src: string, alt = "") => {
       const editor = get();
       if (!editor) return;
@@ -187,6 +443,7 @@ const EditorInner = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>(
 
     return (
       <div
+        ref={containerRef}
         className={cn(
           "h-full",
           readOnly && "wysiwyg-readonly",

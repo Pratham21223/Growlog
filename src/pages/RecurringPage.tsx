@@ -262,7 +262,7 @@ function RuleFormDialog({
           <Input
             value={title}
             onChange={(event) => setTitle(event.target.value)}
-            placeholder="e.g. Solve 2 CSES problems"
+            placeholder="e.g. Solve 2 problems"
             maxLength={200}
             required
           />

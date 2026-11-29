@@ -572,6 +572,10 @@ function NoteEditorPage({ id }: { id: string }) {
   useEffect(() => {
     const detail = detailQuery.data;
     if (!detail || detail.note.id !== id) return;
+    // Never re-seed an editor that is already open and being edited. Query
+    // refetches and save responses can normalize Markdown; recreating the
+    // editor for those would drop the caret.
+    if (loadedNoteIdRef.current === id && editing) return;
     if (dirtyRef.current && loadedNoteIdRef.current === id) return;
     const sameContent =
       detail.body === latestRef.current.body &&
@@ -605,7 +609,8 @@ function NoteEditorPage({ id }: { id: string }) {
         force: input.force,
       }),
     onSuccess: (detail, input) => {
-      void queryClient.invalidateQueries({ queryKey: ["notes"] });
+      queryClient.setQueryData(["notes", "detail", input.noteId], detail);
+      void queryClient.invalidateQueries({ queryKey: ["notes", "list"] });
       void queryClient.invalidateQueries({ queryKey: ["today"] });
       if (input.noteId !== currentNoteIdRef.current) return;
 
@@ -669,12 +674,22 @@ function NoteEditorPage({ id }: { id: string }) {
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [body, modifiedAt, saving, title]);
 
-  // Debounced autosave keeps the vault file in sync while writing.
+  // Short debounce plus a periodic flush: fast typing should not leave edits
+  // unsaved for long, even while the debounce keeps being reset.
   useEffect(() => {
     if (detailQuery.data?.note.id !== id) return;
     if (!dirty || saving || conflict || error || !title.trim()) return;
-    const timer = window.setTimeout(() => saveRef.current(false, true), 1500);
-    return () => window.clearTimeout(timer);
+    const timer = window.setTimeout(() => saveRef.current(false, true), 400);
+    const interval = window.setInterval(() => {
+      const snapshot = latestRef.current;
+      if (snapshot.dirty && !snapshot.saving) {
+        saveRef.current(false, true);
+      }
+    }, 1200);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearInterval(interval);
+    };
   }, [body, conflict, detailQuery.data, dirty, error, id, saving, title]);
 
   // Flush the last edits when leaving the note, even if the debounce has not
@@ -690,8 +705,9 @@ function NoteEditorPage({ id }: { id: string }) {
         expectedModifiedAt: snapshot.modifiedAt,
         force: false,
       })
-        .then(() => {
-          void queryClient.invalidateQueries({ queryKey: ["notes"] });
+        .then((detail) => {
+          queryClient.setQueryData(["notes", "detail", id], detail);
+          void queryClient.invalidateQueries({ queryKey: ["notes", "list"] });
           void queryClient.invalidateQueries({ queryKey: ["today"] });
         })
         .catch((cause) => {

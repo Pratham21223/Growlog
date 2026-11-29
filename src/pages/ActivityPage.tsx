@@ -21,12 +21,20 @@ import { cn } from "@/lib/utils";
 
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
+const HEAT_LEVELS = [
+  "var(--growlog-heat-0)",
+  "var(--growlog-heat-1)",
+  "var(--growlog-heat-2)",
+  "var(--growlog-heat-3)",
+  "var(--growlog-heat-4)",
+];
+
 function heatVar(count: number) {
-  if (count <= 0) return "var(--growlog-heat-0)";
-  if (count === 1) return "var(--growlog-heat-1)";
-  if (count === 2) return "var(--growlog-heat-2)";
-  if (count === 3) return "var(--growlog-heat-3)";
-  return "var(--growlog-heat-4)";
+  if (count <= 0) return HEAT_LEVELS[0];
+  if (count <= 2) return HEAT_LEVELS[1];
+  if (count <= 4) return HEAT_LEVELS[2];
+  if (count === 5) return HEAT_LEVELS[3];
+  return HEAT_LEVELS[4];
 }
 
 function StatCard({
@@ -198,11 +206,11 @@ function Heatmap({
         <h2 className="text-sm font-semibold text-ink">Last Year</h2>
         <div className="flex items-center gap-1.5 text-[10px] text-faint">
           <span>Less</span>
-          {[0, 1, 2, 3, 4].map((level) => (
+          {HEAT_LEVELS.map((color) => (
             <span
-              key={level}
+              key={color}
               className="h-3.5 w-3.5 rounded-[3px]"
-              style={{ backgroundColor: heatVar(level) }}
+              style={{ backgroundColor: color }}
             />
           ))}
           <span>More</span>
