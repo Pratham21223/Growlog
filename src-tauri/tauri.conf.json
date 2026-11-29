@@ -87,7 +87,7 @@
     ],
     "category": "Productivity",
     "shortDescription": "Manage your Day",
-    "longDescription": "Growlog combines a calendar-based task manager, a GitHub-style activity heatmap, recurring tasks with carry-forward, global quick capture, and a plain-Markdown knowledge vault. All data stays on your machine.",
+    "longDescription": "Growlog combines a calendar-based task manager, a GitHub-style activity heatmap, recurring tasks with carry-forward, global quick capture, and a plain-Markdown Vault. All data stays on your machine.",
     "linux": {
       "deb": {
         "files": {

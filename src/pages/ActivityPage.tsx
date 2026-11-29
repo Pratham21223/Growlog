@@ -341,7 +341,7 @@ export function ActivityPage() {
           />
 
           <DayDetail date={selectedDate} />
-          <DayIdeas date={selectedDate} title="Notes created" />
+          <DayIdeas date={selectedDate} title="Notes Created" />
         </>
       ) : null}
     </div>

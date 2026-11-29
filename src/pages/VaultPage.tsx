@@ -395,7 +395,7 @@ function VaultListPage() {
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-faint">
-            Knowledge Vault
+            Vault
           </p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">
             What you learn, kept close
@@ -853,7 +853,7 @@ function NoteEditorPage({ id }: { id: string }) {
             className="group -ml-1.5 inline-flex w-fit items-center gap-1.5 rounded-lg px-1.5 py-1 text-xs font-medium text-muted transition hover:bg-surface-2 hover:text-ink"
           >
             <ArrowLeft className="h-3.5 w-3.5 transition-transform group-hover:-translate-x-0.5" />
-            Knowledge Vault
+            Vault
           </button>
           <div className="flex items-center gap-1.5">
             <Button

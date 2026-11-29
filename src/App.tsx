@@ -58,7 +58,7 @@ const NAV_ITEMS: {
   { key: "today", label: "Today", icon: Leaf },
   { key: "calendar", label: "Calendar", icon: CalendarDays },
   { key: "activity", label: "Activity", icon: Grid3X3 },
-  { key: "vault", label: "Knowledge Vault", icon: NotebookPen },
+  { key: "vault", label: "Vault", icon: NotebookPen },
   { key: "scopes", label: "Scopes", icon: Boxes },
   { key: "settings", label: "Settings", icon: Settings },
 ];
