@@ -45,16 +45,6 @@ Growlog brings your tasks, calendar, activity, quick notes, and Markdown vault i
   </tr>
 </table>
 
-## Install
-
-Download the latest Debian package, then install it:
-
-```bash
-sudo apt install ./Growlog_0.1.1_amd64.deb
-```
-
-Launch **Growlog** from your app menu.
-
 ## Development
 
 Built with Tauri 2, React 19, TypeScript, and SQLite.
@@ -68,3 +58,10 @@ npm test               # frontend tests
 cargo test             # Rust tests (from src-tauri)
 npm run tauri build    # build the Debian package
 ```
+
+## Project structure
+
+- `src/` — React UI, pages, and the main, quick-note, and sticky-note windows
+- `src-tauri/` — Rust backend, SQLite schema and migrations, Markdown vault, tray, and shortcuts
+- `docs/` — screenshots and technical notes
+- `scripts/` — development and global-hotkey helpers
