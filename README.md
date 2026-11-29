@@ -4,6 +4,8 @@
 
 <p align="center">
   <img src="docs/screenshots/today.png" alt="Growlog Today view" width="900" />
+  <br />
+  <sub>Plan the day, finish what matters, and keep completed work in view.</sub>
 </p>
 
 Growlog brings your tasks, calendar, activity, quick notes, and Markdown vault into one desktop app.
@@ -20,14 +22,28 @@ Growlog brings your tasks, calendar, activity, quick notes, and Markdown vault i
 
 ## Screenshots
 
-<p align="center">
-  <img src="docs/screenshots/calendar.png" alt="Growlog calendar with month view and completion stats" width="460" />
-  <img src="docs/screenshots/vault.png" alt="Growlog Knowledge Vault editing a Markdown note" width="460" />
-</p>
-<p align="center">
-  <img src="docs/screenshots/quick-note.png" alt="Growlog quick note window with a Markdown editor" width="350" />
-  <img src="docs/screenshots/sticky-note.png" alt="Growlog sticky note desktop widget with pending and completed tasks" width="230" />
-</p>
+<table align="center">
+  <tr>
+    <td align="center" valign="top">
+      <img src="docs/screenshots/calendar.png" alt="Growlog calendar with month view and completion stats" width="460" /><br />
+      <sub>Month view with completion stats and Today's Ideas.</sub>
+    </td>
+    <td align="center" valign="top">
+      <img src="docs/screenshots/vault.png" alt="Growlog Knowledge Vault editing a Markdown note" width="460" /><br />
+      <sub>Focused Markdown editing, organized by scope.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" valign="top">
+      <img src="docs/screenshots/quick-note.png" alt="Growlog quick note window with a Markdown editor" width="350" /><br />
+      <sub>A distraction-free note from any app with Ctrl+Alt+N.</sub>
+    </td>
+    <td align="center" valign="top">
+      <img src="docs/screenshots/sticky-note.png" alt="Growlog sticky note desktop widget with pending and completed tasks" width="230" /><br />
+      <sub>Pending and completed tasks, pinned on the desktop.</sub>
+    </td>
+  </tr>
+</table>
 
 ## Install
 
