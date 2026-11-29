@@ -204,6 +204,8 @@ export function DeleteScopeDialog({
   scopes: Scope[];
 }) {
   const [reassignTo, setReassignTo] = useState<string>("");
+  const [deleteNotes, setDeleteNotes] = useState(false);
+  const [deleteTasks, setDeleteTasks] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
@@ -211,17 +213,44 @@ export function DeleteScopeDialog({
   useEffect(() => {
     if (!open) return;
     setReassignTo("");
+    setDeleteNotes(false);
+    setDeleteTasks(false);
     setError(null);
-  }, [open]);
+  }, [open, scope?.id]);
 
   const mutation = useMutation({
     mutationFn: async () => {
       if (!scope) return;
-      return deleteScope(scope.id, reassignTo || null);
+      return deleteScope(
+        scope.id,
+        reassignTo || null,
+        deleteNotes,
+        deleteTasks,
+      );
     },
     onSuccess: () => {
+      if (!scope) return;
       void queryClient.invalidateQueries({ queryKey: ["scopes"] });
-      pushToast("Scope deleted. Its tasks and notes were preserved.", "success");
+      void queryClient.invalidateQueries({ queryKey: ["notes"] });
+      void queryClient.invalidateQueries({ queryKey: ["today"] });
+      void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      const details: string[] = [];
+      if (deleteNotes && scope.noteCount > 0) {
+        details.push(
+          `${scope.noteCount} ${scope.noteCount === 1 ? "note" : "notes"} moved to trash`,
+        );
+      }
+      if (deleteTasks && scope.taskCount > 0) {
+        details.push(
+          `${scope.taskCount} ${scope.taskCount === 1 ? "task" : "tasks"} deleted`,
+        );
+      }
+      pushToast(
+        details.length > 0
+          ? `Scope deleted. ${details.join(" · ")}.`
+          : "Scope deleted. Its tasks and notes were preserved.",
+        "success",
+      );
       onClose();
     },
     onError: (cause) => {
@@ -231,6 +260,10 @@ export function DeleteScopeDialog({
 
   if (!scope) return null;
   const hasRelated = scope.taskCount > 0 || scope.noteCount > 0;
+  const hasNotes = scope.noteCount > 0;
+  const hasTasks = scope.taskCount > 0;
+  const keepsNotes = hasNotes && !deleteNotes;
+  const keepsTasks = hasTasks && !deleteTasks;
   const alternatives = scopes.filter((item) => item.id !== scope.id);
 
   return (
@@ -238,7 +271,7 @@ export function DeleteScopeDialog({
       open={open}
       onClose={onClose}
       title={`Delete “${scope.name}”?`}
-      description="The scope folder and its entries are not deleted. Existing tasks and notes are reassigned."
+      description="Choose what happens to the notes and tasks in this scope. Deleted notes move to the vault trash, while deleted tasks are removed permanently."
       footer={
         <>
           <Button variant="ghost" type="button" onClick={onClose}>
@@ -259,17 +292,69 @@ export function DeleteScopeDialog({
       <div className="flex flex-col gap-4">
         <div className="rounded-xl border border-line bg-canvas px-3 py-2.5 text-xs leading-5 text-muted">
           {hasRelated
-            ? `${scope.taskCount} task(s) and ${scope.noteCount} note(s) belong to this scope. Choose where they should go.`
+            ? `${scope.taskCount} task(s) and ${scope.noteCount} note(s) belong to this scope.`
             : "This scope is empty. Deleting it only removes the category; the folder is removed if empty."}
         </div>
 
         {hasRelated ? (
-          <Field label="Move related items to">
+          <div className="rounded-xl border border-line bg-canvas p-3">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-faint">
+              Also delete
+            </p>
+            <label
+              className={cn(
+                "mt-2 flex items-start gap-2.5",
+                hasNotes ? "cursor-pointer" : "cursor-not-allowed opacity-45",
+              )}
+            >
+              <input
+                type="checkbox"
+                checked={deleteNotes}
+                disabled={!hasNotes}
+                onChange={(event) => setDeleteNotes(event.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--color-accent-strong)]"
+              />
+              <span className="min-w-0">
+                <span className="block text-xs font-medium text-ink">
+                  All notes
+                </span>
+                <span className="mt-0.5 block text-[10px] leading-4 text-faint">
+                  {scope.noteCount} note(s) moved to the vault trash.
+                </span>
+              </span>
+            </label>
+            <label
+              className={cn(
+                "mt-2.5 flex items-start gap-2.5",
+                hasTasks ? "cursor-pointer" : "cursor-not-allowed opacity-45",
+              )}
+            >
+              <input
+                type="checkbox"
+                checked={deleteTasks}
+                disabled={!hasTasks}
+                onChange={(event) => setDeleteTasks(event.target.checked)}
+                className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--color-accent-strong)]"
+              />
+              <span className="min-w-0">
+                <span className="block text-xs font-medium text-ink">
+                  All tasks
+                </span>
+                <span className="mt-0.5 block text-[10px] leading-4 text-faint">
+                  {scope.taskCount} task(s) removed permanently.
+                </span>
+              </span>
+            </label>
+          </div>
+        ) : null}
+
+        {hasRelated && (keepsNotes || keepsTasks) ? (
+          <Field label="Move remaining items to">
             <ScopeSelect
               scopes={alternatives}
               value={reassignTo}
               onChange={setReassignTo}
-              ariaLabel="Move related items to"
+              ariaLabel="Move remaining items to"
             />
           </Field>
         ) : null}

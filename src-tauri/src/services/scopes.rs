@@ -318,9 +318,17 @@ pub fn delete(
     vault_path: &Path,
     id: &str,
     reassign_to: Option<String>,
+    delete_notes: bool,
+    delete_tasks: bool,
 ) -> Result<(), AppError> {
     let existing = scope_repo::find_by_id(connection, id)?
         .ok_or_else(|| AppError::new("not_found", "Scope not found."))?;
+    // When both categories are deleted, any reassignment target is irrelevant.
+    let reassign_to = if delete_notes && delete_tasks {
+        None
+    } else {
+        reassign_to
+    };
 
     if let Some(destination) = reassign_to.as_deref() {
         if destination == id {
@@ -337,8 +345,26 @@ pub fn delete(
         }
     }
 
+    if delete_notes {
+        let note_ids: Vec<String> = {
+            let mut statement = connection.prepare("SELECT id FROM notes WHERE scope_id = ?1")?;
+            let rows = statement.query_map([id], |row| row.get(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        for note_id in note_ids {
+            crate::services::notes::delete_note(connection, vault_path, &note_id)?;
+        }
+    }
+
     let transaction = connection.transaction()?;
-    scope_repo::reassign_related(&transaction, id, reassign_to.as_deref())?;
+    if delete_tasks {
+        transaction.execute("DELETE FROM tasks WHERE scope_id = ?1", [id])?;
+    } else {
+        scope_repo::reassign_tasks(&transaction, id, reassign_to.as_deref())?;
+    }
+    if !delete_notes {
+        scope_repo::reassign_notes(&transaction, id, reassign_to.as_deref())?;
+    }
     scope_repo::delete(&transaction, id)?;
     transaction.commit()?;
 
@@ -468,6 +494,8 @@ mod tests {
             vault.path(),
             &source.id,
             Some(destination.id.clone()),
+            false,
+            false,
         )
         .expect("delete");
 
@@ -478,5 +506,90 @@ mod tests {
             .expect("scope id");
         assert_eq!(scope_id.as_deref(), Some(destination.id.as_str()));
         assert!(!vault.path().join("cp").exists());
+    }
+
+    #[test]
+    fn delete_can_remove_notes_while_keeping_tasks() {
+        let connection = connection();
+        let vault = tempfile::tempdir().expect("vault");
+        let source = create(&connection, vault.path(), input("CP")).expect("source");
+        let note = crate::services::notes::create_note(
+            &connection,
+            vault.path(),
+            "Graphs",
+            Some(&source.id),
+            Some("BFS."),
+        )
+        .expect("note");
+        let now = now_utc();
+        connection
+            .execute(
+                "INSERT INTO tasks (id, title, scope_id, original_scheduled_date, scheduled_date, created_at, updated_at)
+                 VALUES ('t1', 'Task', ?1, '2026-11-28', '2026-11-28', ?2, ?2)",
+                rusqlite::params![source.id, now],
+            )
+            .expect("task");
+
+        let mut connection = connection;
+        delete(&mut connection, vault.path(), &source.id, None, true, false).expect("delete scope");
+
+        let note_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM notes WHERE id = ?1",
+                [&note.id],
+                |row| row.get(0),
+            )
+            .expect("note count");
+        assert_eq!(note_count, 0);
+        assert!(!vault.path().join(&note.file_path).exists());
+        assert!(vault.path().join(".trash").is_dir());
+        let task_scope: Option<String> = connection
+            .query_row("SELECT scope_id FROM tasks WHERE id = 't1'", [], |row| {
+                row.get(0)
+            })
+            .expect("task scope");
+        assert_eq!(task_scope, None);
+    }
+
+    #[test]
+    fn delete_can_remove_tasks_while_keeping_notes() {
+        let connection = connection();
+        let vault = tempfile::tempdir().expect("vault");
+        let source = create(&connection, vault.path(), input("CP")).expect("source");
+        let note = crate::services::notes::create_note(
+            &connection,
+            vault.path(),
+            "Graphs",
+            Some(&source.id),
+            Some("BFS."),
+        )
+        .expect("note");
+        let now = now_utc();
+        connection
+            .execute(
+                "INSERT INTO tasks (id, title, scope_id, original_scheduled_date, scheduled_date, created_at, updated_at)
+                 VALUES ('t1', 'Task', ?1, '2026-11-28', '2026-11-28', ?2, ?2)",
+                rusqlite::params![source.id, now],
+            )
+            .expect("task");
+
+        let mut connection = connection;
+        delete(&mut connection, vault.path(), &source.id, None, false, true).expect("delete scope");
+
+        let task_count: i64 = connection
+            .query_row("SELECT COUNT(*) FROM tasks WHERE id = 't1'", [], |row| {
+                row.get(0)
+            })
+            .expect("task count");
+        assert_eq!(task_count, 0);
+        let note_scope: Option<String> = connection
+            .query_row(
+                "SELECT scope_id FROM notes WHERE id = ?1",
+                [&note.id],
+                |row| row.get(0),
+            )
+            .expect("note scope");
+        assert_eq!(note_scope, None);
+        assert!(vault.path().join(&note.file_path).is_file());
     }
 }

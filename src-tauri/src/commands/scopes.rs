@@ -70,6 +70,8 @@ pub fn delete_scope(
     state: State<'_, AppState>,
     id: String,
     reassign_to: Option<String>,
+    delete_notes: bool,
+    delete_tasks: bool,
 ) -> Result<(), AppError> {
     let mut connection = state
         .db
@@ -80,5 +82,12 @@ pub fn delete_scope(
         .read()
         .map_err(|_| AppError::new("vault_lock", "The vault path lock is poisoned."))?
         .clone();
-    scopes::delete(&mut connection, &vault_path, &id, reassign_to)
+    scopes::delete(
+        &mut connection,
+        &vault_path,
+        &id,
+        reassign_to,
+        delete_notes,
+        delete_tasks,
+    )
 }

@@ -138,7 +138,7 @@ pub fn delete(connection: &Connection, id: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-pub fn reassign_related(
+pub fn reassign_tasks(
     connection: &Connection,
     scope_id: &str,
     destination: Option<&str>,
@@ -147,6 +147,14 @@ pub fn reassign_related(
         "UPDATE tasks SET scope_id = ?1, updated_at = ?2 WHERE scope_id = ?3",
         params![destination, now_utc(), scope_id],
     )?;
+    Ok(())
+}
+
+pub fn reassign_notes(
+    connection: &Connection,
+    scope_id: &str,
+    destination: Option<&str>,
+) -> Result<(), AppError> {
     connection.execute(
         "UPDATE notes SET scope_id = ?1, updated_at = ?2 WHERE scope_id = ?3",
         params![destination, now_utc(), scope_id],
@@ -240,7 +248,8 @@ mod tests {
             )
             .expect("note");
 
-        reassign_related(&connection, "s1", Some("s2")).expect("reassign");
+        reassign_tasks(&connection, "s1", Some("s2")).expect("reassign tasks");
+        reassign_notes(&connection, "s1", Some("s2")).expect("reassign notes");
         delete(&connection, "s1").expect("delete");
 
         let task_scope: Option<String> = connection
