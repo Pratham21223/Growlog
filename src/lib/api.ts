@@ -500,3 +500,26 @@ export function clearSyncConflicts() {
 export function takePendingOpenNote() {
   return invoke<string | null>("take_pending_open_note");
 }
+
+export interface PairingStatus {
+  required: boolean;
+  pin: string | null;
+  pairedDevices: number;
+  mobile: boolean;
+}
+
+export function getPairingStatus() {
+  return invoke<PairingStatus>("get_pairing_status");
+}
+
+export function setPairingRequired(required: boolean) {
+  return invoke<PairingStatus>("set_pairing_required", { required });
+}
+
+export function regeneratePairingKey() {
+  return invoke<PairingStatus>("regenerate_pairing_key");
+}
+
+export function pairWithDesktop(pin: string) {
+  return invoke<string>("pair_with_desktop", { pin });
+}

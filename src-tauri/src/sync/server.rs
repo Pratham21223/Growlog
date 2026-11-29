@@ -17,8 +17,8 @@ use crate::error::AppError;
 use crate::state::AppState;
 
 use super::protocol::{
-    INFO_PATH, InfoResponse, MAX_BODY_BYTES, PROTOCOL_VERSION, PeerInfo, SERVICE_TYPE, SYNC_PATH,
-    SyncRequest, SyncResponse,
+    INFO_PATH, InfoResponse, MAX_BODY_BYTES, PAIR_PATH, PairRequest, PairResponse, PROTOCOL_VERSION,
+    PeerInfo, SERVICE_TYPE, SYNC_PATH, SyncRequest, SyncResponse,
 };
 use super::{SYNC_STATUS_EVENT, SYNC_UPDATED_EVENT, store};
 
@@ -35,20 +35,76 @@ struct ApiErrorBody {
 }
 
 #[derive(Debug)]
-struct ApiError(String);
+struct ApiError {
+    status: StatusCode,
+    message: String,
+}
+
+impl ApiError {
+    fn bad(message: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::BAD_REQUEST,
+            message: message.into(),
+        }
+    }
+
+    fn unauthorized(message: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::UNAUTHORIZED,
+            message: message.into(),
+        }
+    }
+}
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         (
-            StatusCode::BAD_REQUEST,
-            Json(ApiErrorBody { error: self.0 }),
+            self.status,
+            Json(ApiErrorBody {
+                error: self.message,
+            }),
         )
             .into_response()
     }
 }
 
 fn api_error(error: AppError) -> ApiError {
-    ApiError(error.to_string())
+    ApiError::bad(error.to_string())
+}
+
+fn tokens_equal(expected: &str, provided: &str) -> bool {
+    if expected.len() != provided.len() {
+        return false;
+    }
+    expected
+        .bytes()
+        .zip(provided.bytes())
+        .fold(0u8, |difference, (left, right)| difference | (left ^ right))
+        == 0
+}
+
+fn pairing_is_valid(
+    app: &AppHandle,
+    client: &PeerInfo,
+    token: Option<&str>,
+) -> Result<bool, AppError> {
+    let state = app
+        .try_state::<AppState>()
+        .ok_or_else(|| AppError::new("state", "Application state is unavailable."))?;
+    let connection = state
+        .db
+        .lock()
+        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+    if !store::pairing_required(&connection) {
+        return Ok(true);
+    }
+    let Some(expected) = store::peer_token(&connection, &client.device_id)? else {
+        return Ok(false);
+    };
+    let Some(provided) = token else {
+        return Ok(false);
+    };
+    Ok(tokens_equal(&expected, provided))
 }
 
 async fn reject_browser_requests(request: Request, next: Next) -> Response {
@@ -145,21 +201,23 @@ fn build_info(app: &AppHandle, device_id: String) -> PeerInfo {
 }
 
 async fn handle_info(State(state): State<ServerState>) -> Json<InfoResponse> {
-    let enabled = state
+    let (enabled, pairing_required) = state
         .app
         .try_state::<AppState>()
-        .map(|app_state| {
-            app_state
-                .db
-                .lock()
-                .map(|connection| super::lan_sync_enabled(&connection))
-                .unwrap_or(true)
+        .and_then(|app_state| {
+            app_state.db.lock().ok().map(|connection| {
+                (
+                    super::lan_sync_enabled(&connection),
+                    store::pairing_required(&connection),
+                )
+            })
         })
-        .unwrap_or(true);
+        .unwrap_or((true, false));
     Json(InfoResponse {
         protocol: PROTOCOL_VERSION,
         server: state.info.clone(),
         sync_enabled: enabled,
+        pairing_required,
     })
 }
 
@@ -248,10 +306,7 @@ fn process_sync(
         // the normal task-change broadcast as well so the sticky note and any
         // other open window refresh immediately, even when the main window is
         // hidden in the tray.
-        let _ = app.emit(
-            "growlog:tasks-changed",
-            json!({ "source": "lan-sync" }),
-        );
+        let _ = app.emit("growlog:tasks-changed", json!({ "source": "lan-sync" }));
     }
 
     Ok(SyncResponse {
@@ -275,30 +330,96 @@ async fn handle_sync(
     Json(request): Json<SyncRequest>,
 ) -> Result<Json<SyncResponse>, ApiError> {
     if request.protocol != PROTOCOL_VERSION {
-        return Err(ApiError(format!(
+        return Err(ApiError::bad(format!(
             "Unsupported sync protocol {}. Expected {}.",
             request.protocol, PROTOCOL_VERSION
         )));
     }
     if request.changes.len() > 500 {
-        return Err(ApiError("Too many changes in one request.".to_string()));
+        return Err(ApiError::bad("Too many changes in one request."));
     }
     if request.client.device_id.trim().is_empty() || request.client.name.len() > 80 {
-        return Err(ApiError("Invalid client identity.".to_string()));
+        return Err(ApiError::bad("Invalid client identity."));
+    }
+    if !pairing_is_valid(&state.app, &request.client, request.pairing_token.as_deref())
+        .map_err(api_error)?
+    {
+        return Err(ApiError::unauthorized("pairing_required"));
     }
     let app = state.app.clone();
     let info = state.info.clone();
     let response = tokio::task::spawn_blocking(move || process_sync(&app, info, request))
         .await
-        .map_err(|error| ApiError(format!("Sync worker failed: {error}")))?
+        .map_err(|error| ApiError::bad(format!("Sync worker failed: {error}")))?
         .map_err(api_error)?;
     Ok(Json(response))
+}
+
+fn pair_client(
+    app: &AppHandle,
+    info: PeerInfo,
+    request: PairRequest,
+) -> Result<PairResponse, AppError> {
+    let state = app
+        .try_state::<AppState>()
+        .ok_or_else(|| AppError::new("state", "Application state is unavailable."))?;
+    let connection = state
+        .db
+        .lock()
+        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+    if !store::pairing_required(&connection) {
+        return Err(AppError::new("validation", "Pairing is not enabled."));
+    }
+    let pin = store::pairing_pin(&connection)
+        .ok_or_else(|| AppError::new("validation", "No pairing key is configured."))?;
+    if !tokens_equal(&pin, &request.pin) {
+        return Err(AppError::new("pairing", "The pairing key is incorrect."));
+    }
+    let token = store::random_pairing_token();
+    store::set_peer_token(&connection, &request.client.device_id, &token)?;
+    Ok(PairResponse {
+        protocol: PROTOCOL_VERSION,
+        server: info,
+        token,
+    })
+}
+
+async fn handle_pair(
+    State(state): State<ServerState>,
+    Json(request): Json<PairRequest>,
+) -> Result<Json<PairResponse>, ApiError> {
+    if request.protocol != PROTOCOL_VERSION {
+        return Err(ApiError::bad(format!(
+            "Unsupported sync protocol {}. Expected {}.",
+            request.protocol, PROTOCOL_VERSION
+        )));
+    }
+    if request.client.device_id.trim().is_empty() || request.client.name.len() > 80 {
+        return Err(ApiError::bad("Invalid client identity."));
+    }
+    if request.pin.len() != 4 || !request.pin.chars().all(|character| character.is_ascii_digit()) {
+        return Err(ApiError::bad("The pairing key must contain four digits."));
+    }
+    let app = state.app.clone();
+    let info = state.info.clone();
+    let result = tokio::task::spawn_blocking(move || pair_client(&app, info, request))
+        .await
+        .map_err(|error| ApiError::bad(format!("Pairing worker failed: {error}")))?;
+    match result {
+        Ok(response) => Ok(Json(response)),
+        Err(error) if error.code == "pairing" => {
+            tokio::time::sleep(std::time::Duration::from_millis(750)).await;
+            Err(ApiError::unauthorized(error.message))
+        }
+        Err(error) => Err(ApiError::bad(error.to_string())),
+    }
 }
 
 fn router(state: ServerState) -> Router {
     Router::new()
         .route(INFO_PATH, get(handle_info))
         .route(SYNC_PATH, post(handle_sync))
+        .route(PAIR_PATH, post(handle_pair))
         .fallback(|| async { (StatusCode::NOT_FOUND, "Not found") })
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(middleware::from_fn(reject_browser_requests))

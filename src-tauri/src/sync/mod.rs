@@ -73,7 +73,12 @@ impl SyncController {
             if self.mobile {
                 self.start_client(app);
             } else {
+                // Every desktop is both a server and a client. This lets
+                // several computers and phones on the same Wi-Fi form one
+                // workspace: each device pushes its own edits and pulls the
+                // merged log from every other desktop.
                 self.start_desktop(app);
+                self.start_client(app);
             }
         } else {
             self.stop_desktop();
@@ -133,7 +138,7 @@ impl SyncController {
         }
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
-            client::run_mobile(app, receiver).await;
+            client::run_client(app, receiver).await;
         });
     }
 
@@ -205,6 +210,7 @@ pub fn start(app: &AppHandle) {
             state.sync.start_client(app);
         } else {
             state.sync.start_desktop(app);
+            state.sync.start_client(app);
         }
     } else {
         state.sync.update_status(|status| {

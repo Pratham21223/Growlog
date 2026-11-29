@@ -7,6 +7,7 @@ pub const SERVICE_TYPE: &str = "_growlog._tcp.local.";
 pub const DEFAULT_PORT: u16 = 47_821;
 pub const INFO_PATH: &str = "/growlog/v1/info";
 pub const SYNC_PATH: &str = "/growlog/v1/sync";
+pub const PAIR_PATH: &str = "/growlog/v1/pair";
 pub const MAX_BODY_BYTES: usize = 40 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -47,6 +48,8 @@ pub struct SyncRequest {
     pub since: i64,
     #[serde(default)]
     pub changes: Vec<SyncChange>,
+    #[serde(default)]
+    pub pairing_token: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -80,6 +83,23 @@ pub struct InfoResponse {
     pub protocol: u32,
     pub server: PeerInfo,
     pub sync_enabled: bool,
+    pub pairing_required: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairRequest {
+    pub protocol: u32,
+    pub client: PeerInfo,
+    pub pin: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairResponse {
+    pub protocol: u32,
+    pub server: PeerInfo,
+    pub token: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
