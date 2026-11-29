@@ -9,15 +9,16 @@ Growlog is a local-first desktop workspace: a daily task manager with priorities
 ## Highlights
 
 - **Today** — a task-only view with a personal greeting, a rerollable thought of the day, priority flags, carry-forward work, drag-to-reorder tasks, and double-click editing.
-- **Calendar** — day, week, and month views over the same task data, with a live completion strip for the selected day, week, and month.
+- **Calendar** — day, week, and month views over the same task data, with a live completion strip and a “What I learned” note box saved with each day.
 - **Activity** — a rolling 365-day contribution heatmap ending today, daily details, and current/longest streaks.
 - **Recurring tasks** — daily or selected-weekday rules that generate independent occurrences. Pause, resume, or stop a rule without losing history.
 - **Quick note** — press **Ctrl+Alt+N** (**Cmd+Alt+N** on macOS) from anywhere, write in a WYSIWYG Markdown editor, choose an optional scope, and save. **Ctrl+Alt+G** brings the main window forward. Both are listed in Settings.
-- **Knowledge vault** — real `.md` files in scope folders, WYSIWYG editing with Notion-style block drag/reorder, pinned notes, recently viewed notes, inline images, trash, and reconciliation with files edited elsewhere.
+- **Knowledge vault** — real `.md` files in scope folders, WYSIWYG editing with Notion-style block drag/reorder, pinned notes, recently viewed notes, inline images, trash, reconciliation with files edited elsewhere, and one-click **Download .md** copies.
 - **Search** — press **Ctrl+K** to search task titles and note content from anywhere.
+- **Scopes** — group tasks and notes by area, and create a new scope directly from any scope picker without leaving the form.
 - **Collapsible sidebar** — toggle it with **Ctrl+B**, the titlebar button, or the handle on its edge. The choice persists.
 - **Backups** — local ZIP backups of the database, vault, attachments, and trash, with a staged restore flow and per-backup deletion.
-- **Desktop integration** — custom titlebar, rounded transparent window frame, system tray, start-at-login, a desktop-layer sticky-note task widget when closing or minimizing (not always-on-top and hidden from the taskbar), with pending and completed tasks, editable display name, light/dark themes, and text-size presets (Medium is 110%).
+- **Desktop integration** — custom titlebar, rounded transparent window frame, system tray, start-at-login, and a desktop-layer sticky-note task widget when closing or minimizing. The sticky note has pending and completed tasks, an editable display name, a pin-on-top toggle, and is hidden from the taskbar; themes can be light, dark, or automatic (light 07:00–17:00), with text-size presets (Medium is 110%).
 
 ## Stack
 
@@ -29,12 +30,6 @@ Growlog is a local-first desktop workspace: a daily task manager with priorities
 - **Global shortcut:** XDG Desktop Portal `GlobalShortcuts` on Linux Wayland; native plugin on Linux X11, Windows, and macOS
 - **Offline:** no runtime network dependency
 
-Architecture and design records:
-
-- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
-- [`docs/DECISIONS.md`](docs/DECISIONS.md)
-- [`docs/ROADMAP.md`](docs/ROADMAP.md)
-- Product requirements: [`implementation.md`](implementation.md)
 
 ## Build requirements (Linux)
 
@@ -113,31 +108,6 @@ Release data locations:
 
 Set `GROWLOG_VAULT_PATH` to override the vault for a run, or change it in **Settings → Markdown vault**. Growlog moves existing notes, attachments, and trash to the new folder; choose an empty target and keep a backup first.
 
-## Global quick note shortcut
-
-The default triggers are **Ctrl+Alt+G** to open Growlog and **Ctrl+Alt+N** to start a quick note (**Cmd+Alt+G** / **Cmd+Alt+N** on macOS). Both can be checked in **Settings → Global shortcuts**, and a quick note can also be opened with the button there.
-
-On Linux Wayland, Growlog uses the XDG `GlobalShortcuts` portal. X11 sessions, including XWayland with an X11 display, use the native global-shortcut plugin. Application identity matters for the Wayland portal: the app ID must have a matching `.desktop` file.
-
-- Packaged builds use `dev.growlog`; the package installs the required desktop entries.
-- Development builds use `dev.growlog.dev`; `scripts/install-dev-portal.sh` installs the launcher.
-
-Windows and macOS use `tauri-plugin-global-shortcut` through the same shortcut handler. Autostart is implemented with the registry on Windows and a LaunchAgent on macOS; Linux uses an XDG autostart entry. GNOME Wayland needs GNOME 48+ (or another desktop with the GlobalShortcuts portal); older GNOME Wayland sessions can use an X11 session or a desktop-level custom shortcut.
-
-If the shortcut does not activate, check the portal version:
-
-```bash
-gdbus call --session --dest org.freedesktop.portal.Desktop \
-  --object-path /org/freedesktop/portal/desktop \
-  --method org.freedesktop.DBus.Properties.Get \
-  org.freedesktop.portal.GlobalShortcuts version
-```
-
-`(uint32 2)` means the interface is available. Check what KDE saw:
-
-```bash
-journalctl --user --since '5 minutes ago' | grep GlobalShortcuts
-```
 
 AppImages may need their desktop entry integrated before the portal can identify them. The `.deb` package is the recommended Linux install.
 
@@ -182,7 +152,3 @@ src-tauri/           Rust backend, SQLite, vault, portal, tray, packaging
 docs/                Architecture, decisions, roadmap
 scripts/             Dev portal helpers and global-hotkey repair scripts
 ```
-
-## License
-
-Private project. All rights reserved.

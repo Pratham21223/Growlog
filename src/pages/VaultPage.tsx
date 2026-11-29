@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Archive,
   ArrowLeft,
+  Download,
   FilePlus2,
   FileText,
   Folder,
@@ -19,6 +20,7 @@ import {
   archiveNote,
   createNote,
   deleteNote,
+  downloadNoteMarkdown,
   listNotes,
   listScopes,
   moveNote,
@@ -565,6 +567,12 @@ function NoteEditorPage({ id }: { id: string }) {
   const scopesQuery = useQuery({ queryKey: ["scopes"], queryFn: listScopes });
   const pinMutation = useNotePin();
 
+  const downloadMutation = useMutation({
+    mutationFn: () => downloadNoteMarkdown({ title, body }),
+    onSuccess: (path) => pushToast(`Markdown saved to ${path}`, "success"),
+    onError: (cause) => setError(errorMessage(cause)),
+  });
+
   useEffect(() => {
     setEditing(true);
   }, [id]);
@@ -848,6 +856,17 @@ function NoteEditorPage({ id }: { id: string }) {
             Knowledge Vault
           </button>
           <div className="flex items-center gap-1.5">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => downloadMutation.mutate()}
+              loading={downloadMutation.isPending}
+              aria-label="Download note as Markdown"
+              title="Download note as Markdown"
+              className="h-8 w-8 px-0"
+            >
+              <Download className="h-3.5 w-3.5" />
+            </Button>
             <Button
               variant="ghost"
               size="sm"

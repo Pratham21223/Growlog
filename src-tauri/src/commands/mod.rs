@@ -3,6 +3,7 @@ pub mod autostart;
 pub mod backup;
 pub mod capture;
 pub mod health;
+pub mod learning;
 pub mod notes;
 pub mod recurrence;
 pub mod scopes;

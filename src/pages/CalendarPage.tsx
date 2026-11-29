@@ -31,6 +31,7 @@ import {
   weekDates,
 } from "@/lib/dates";
 import { Spinner } from "@/components/ui";
+import { LearningNoteBox } from "@/components/LearningNoteBox";
 import {
   DeleteTaskDialog,
   TaskComposer,
@@ -583,6 +584,8 @@ export function CalendarPage() {
         ) : null}
         </>
       ) : null}
+
+      <LearningNoteBox date={selectedDate} />
 
       <TaskEditDialog
         open={Boolean(editing)}

@@ -15,6 +15,8 @@ export interface SelectOption {
   description?: string;
   icon?: ReactNode;
   disabled?: boolean;
+  /** Runs instead of onChange, for entries such as "New scope…". */
+  action?: () => void;
 }
 
 interface MenuPosition {
@@ -124,6 +126,11 @@ export function SelectMenu({
 
   const choose = (option: SelectOption) => {
     if (option.disabled) return;
+    if (option.action) {
+      option.action();
+      close(false);
+      return;
+    }
     onChange(option.value);
     close();
   };

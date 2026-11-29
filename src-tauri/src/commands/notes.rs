@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use tauri::State;
+use tauri::{Manager, State};
 
 use crate::db::repositories::scopes::Scope;
 use crate::error::AppError;
@@ -32,6 +32,22 @@ pub fn list_notes(
         scope_id.as_deref(),
         include_archived.unwrap_or(false),
     )
+}
+
+#[tauri::command]
+pub fn download_note_markdown(
+    app: tauri::AppHandle,
+    title: String,
+    body: String,
+) -> Result<String, AppError> {
+    let directory = app.path().download_dir().map_err(|error| {
+        AppError::new(
+            "paths",
+            format!("Cannot find the Downloads folder: {error}"),
+        )
+    })?;
+    let path = notes::export_markdown(&title, &body, &directory)?;
+    Ok(path.display().to_string())
 }
 
 #[tauri::command]

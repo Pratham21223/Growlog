@@ -1075,6 +1075,46 @@ pub fn read_note_image(
     Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)))
 }
 
+pub fn export_markdown(title: &str, body: &str, directory: &Path) -> Result<PathBuf, AppError> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(AppError::new("validation", "Note title cannot be empty."));
+    }
+    if title.chars().count() > 200 {
+        return Err(AppError::new(
+            "validation",
+            "Note title must be 200 characters or fewer.",
+        ));
+    }
+
+    fs::create_dir_all(directory)
+        .map_err(|error| AppError::io(format!("Cannot create {}", directory.display()), error))?;
+    let slug = note_slug(title);
+    let mut destination = None;
+    for suffix in 0..10_000 {
+        let file_name = if suffix == 0 {
+            format!("{slug}.md")
+        } else {
+            format!("{slug}-{}.md", suffix + 1)
+        };
+        let candidate = directory.join(file_name);
+        if !candidate.exists() {
+            destination = Some(candidate);
+            break;
+        }
+    }
+    let destination = destination.ok_or_else(|| {
+        AppError::new(
+            "conflict",
+            "Could not allocate a unique Markdown file name.",
+        )
+    })?;
+
+    let content = format!("# {title}\n\n{}\n", body.trim());
+    atomic_write(&destination, content.as_bytes())?;
+    Ok(destination)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1217,6 +1257,34 @@ mod tests {
         );
         let content = fs::read_to_string(&imported_path).expect("imported");
         assert!(content.contains("growlog_id:"));
+    }
+
+    #[test]
+    fn exports_clean_markdown_with_unique_names() {
+        let directory = tempfile::tempdir().expect("downloads");
+        let first = export_markdown(
+            "Convex Hull Trick",
+            "  ## Idea\n\nKeep only useful lines.  ",
+            directory.path(),
+        )
+        .expect("first export");
+        assert_eq!(
+            first.file_name().and_then(|name| name.to_str()),
+            Some("convex-hull-trick.md")
+        );
+        let content = fs::read_to_string(&first).expect("export content");
+        assert_eq!(
+            content,
+            "# Convex Hull Trick\n\n## Idea\n\nKeep only useful lines.\n"
+        );
+
+        let second =
+            export_markdown("Convex Hull Trick", "Again", directory.path()).expect("second export");
+        assert_eq!(
+            second.file_name().and_then(|name| name.to_str()),
+            Some("convex-hull-trick-2.md")
+        );
+        assert!(export_markdown("   ", "body", directory.path()).is_err());
     }
 
     #[test]

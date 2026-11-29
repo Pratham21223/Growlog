@@ -151,6 +151,13 @@ export interface NoteDetail {
   missing: boolean;
 }
 
+export interface LearningNote {
+  entryDate: string;
+  body: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Attachment {
   id: string;
   noteId: string;
@@ -228,6 +235,14 @@ export function hideStickyWindow() {
   return invoke<void>("hide_sticky_note");
 }
 
+export function getStickyPinned() {
+  return invoke<boolean>("get_sticky_pinned");
+}
+
+export function setStickyPinned(pinned: boolean) {
+  return invoke<boolean>("set_sticky_pinned", { pinned });
+}
+
 export function hideCaptureWindow() {
   return invoke<void>("hide_capture");
 }
@@ -296,6 +311,14 @@ export function getActivityDay(date: string) {
   return invoke<Task[]>("get_activity_day", { date });
 }
 
+export function getLearningNote(date: string) {
+  return invoke<LearningNote | null>("get_learning_note", { date });
+}
+
+export function saveLearningNote(input: { date: string; body: string }) {
+  return invoke<LearningNote | null>("save_learning_note", input);
+}
+
 export function listRecurrenceRules() {
   return invoke<RecurrenceRule[]>("list_recurrence_rules");
 }
@@ -354,6 +377,10 @@ export function createNote(input: {
 
 export function readNote(id: string) {
   return invoke<NoteDetail>("read_note", { id });
+}
+
+export function downloadNoteMarkdown(input: { title: string; body: string }) {
+  return invoke<string>("download_note_markdown", input);
 }
 
 export function saveNote(input: {

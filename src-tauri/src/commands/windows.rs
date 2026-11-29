@@ -67,7 +67,7 @@ fn reconfigure_kwin() {
         .status();
 }
 
-fn write_sticky_kwin_rule(config: &Path, group: &str, position: (i32, i32)) {
+fn write_sticky_kwin_rule(config: &Path, group: &str, position: (i32, i32), pinned: bool) {
     kwrite(config, group, "Description", "Growlog sticky note");
     kwrite(config, group, "title", "Growlog — Today");
     kwrite(config, group, "titlematch", "1");
@@ -79,15 +79,64 @@ fn write_sticky_kwin_rule(config: &Path, group: &str, position: (i32, i32)) {
         &format!("{},{}", position.0, position.1),
     );
     kwrite(config, group, "positionrule", "4");
-    kwrite(config, group, "above", "false");
-    kwrite(config, group, "aboverule", "0");
-    kwrite(config, group, "below", "true");
-    kwrite(config, group, "belowrule", "2");
+    if pinned {
+        kwrite(config, group, "above", "true");
+        kwrite(config, group, "aboverule", "2");
+        kwrite(config, group, "below", "false");
+        kwrite(config, group, "belowrule", "0");
+    } else {
+        kwrite(config, group, "above", "false");
+        kwrite(config, group, "aboverule", "0");
+        kwrite(config, group, "below", "true");
+        kwrite(config, group, "belowrule", "2");
+    }
     kwrite(config, group, "skiptaskbar", "true");
     kwrite(config, group, "skiptaskbarrule", "2");
     kwrite(config, group, "skipswitcher", "true");
     kwrite(config, group, "skipswitcherrule", "2");
-    kwrite(config, group, "growlogVersion", "9");
+    kwrite(config, group, "growlogVersion", "10");
+}
+
+fn set_sticky_kwin_pinned(pinned: bool) {
+    #[cfg(target_os = "linux")]
+    {
+        if !is_kde_session() {
+            return;
+        }
+        let Some(config) = kwin_config_path() else {
+            return;
+        };
+        let Some(group) = sticky_kwin_rule(&config) else {
+            return;
+        };
+        if pinned {
+            kwrite(&config, &group, "above", "true");
+            kwrite(&config, &group, "aboverule", "2");
+            kwrite(&config, &group, "below", "false");
+            kwrite(&config, &group, "belowrule", "0");
+        } else {
+            kwrite(&config, &group, "above", "false");
+            kwrite(&config, &group, "aboverule", "0");
+            kwrite(&config, &group, "below", "true");
+            kwrite(&config, &group, "belowrule", "2");
+        }
+        kwrite(&config, &group, "growlogVersion", "10");
+        reconfigure_kwin();
+    }
+}
+
+fn sticky_pinned(app: &tauri::AppHandle) -> bool {
+    let Some(state) = app.try_state::<AppState>() else {
+        return false;
+    };
+    let Ok(connection) = state.db.lock() else {
+        return false;
+    };
+    settings_repo::get(&connection, "sticky_pinned")
+        .ok()
+        .flatten()
+        .map(|value| value == "1" || value == "true")
+        .unwrap_or(false)
 }
 
 pub fn ensure_sticky_kwin_rule(app: &tauri::AppHandle) {
@@ -102,6 +151,7 @@ pub fn ensure_sticky_kwin_rule(app: &tauri::AppHandle) {
         let Some(window) = app.get_webview_window("sticky") else {
             return;
         };
+        let pinned = sticky_pinned(app);
         let monitor = app
             .get_webview_window("main")
             .and_then(|main| main.current_monitor().ok().flatten())
@@ -118,11 +168,18 @@ pub fn ensure_sticky_kwin_rule(app: &tauri::AppHandle) {
             area.position.y + 60,
         );
         if let Some(group) = sticky_kwin_rule(&config) {
-            // Update rules created by older builds that computed the wrong size.
-            if kread(&config, &group, "growlogVersion").as_deref() != Some("9") {
-                write_sticky_kwin_rule(&config, &group, position);
+            // Update rules created by older builds that computed the wrong size
+            // or did not know about pinning.
+            if kread(&config, &group, "growlogVersion").as_deref() != Some("10") {
+                write_sticky_kwin_rule(&config, &group, position, pinned);
                 reconfigure_kwin();
                 tracing::info!("updated KWin sticky note placement rule");
+            } else {
+                let above = kread(&config, &group, "above").as_deref() == Some("true");
+                let below = kread(&config, &group, "below").as_deref() == Some("true");
+                if above != pinned || below == pinned {
+                    set_sticky_kwin_pinned(pinned);
+                }
             }
             return;
         }
@@ -132,7 +189,7 @@ pub fn ensure_sticky_kwin_rule(app: &tauri::AppHandle) {
             + 1;
         let group = group.to_string();
         kwrite(&config, "General", "count", &group);
-        write_sticky_kwin_rule(&config, &group, position);
+        write_sticky_kwin_rule(&config, &group, position, pinned);
         reconfigure_kwin();
         tracing::info!("installed KWin sticky note placement rule");
     }
@@ -156,7 +213,7 @@ fn update_sticky_kwin_rule(position: (i32, i32)) {
             "position",
             &format!("{},{}", position.0, position.1),
         );
-        kwrite(&config, &group, "growlogVersion", "9");
+        kwrite(&config, &group, "growlogVersion", "10");
         reconfigure_kwin();
     }
 }
@@ -227,10 +284,11 @@ pub fn show_sticky_window(app: &tauri::AppHandle) -> Result<(), AppError> {
         .get_webview_window("sticky")
         .ok_or_else(|| AppError::new("window", "The sticky note window is not available."))?;
 
-    let _ = window.set_always_on_top(false);
+    let pinned = sticky_pinned(app);
     let _ = window.unmaximize();
     let _ = window.set_size(tauri::PhysicalSize::new(350, 430));
     window.show()?;
+    let _ = window.set_always_on_top(pinned);
 
     // Restore the last position when it is still fully visible on a monitor;
     // otherwise start in the top-right corner of the monitor showing Growlog.
@@ -341,4 +399,30 @@ pub fn hide_sticky_note(app: tauri::AppHandle) -> Result<(), AppError> {
     save_sticky_state(&app);
     window.hide()?;
     Ok(())
+}
+
+#[tauri::command]
+pub fn get_sticky_pinned(app: tauri::AppHandle) -> Result<bool, AppError> {
+    Ok(sticky_pinned(&app))
+}
+
+#[tauri::command]
+pub fn set_sticky_pinned(app: tauri::AppHandle, pinned: bool) -> Result<bool, AppError> {
+    let state = app
+        .try_state::<AppState>()
+        .ok_or_else(|| AppError::new("state", "Application state is unavailable."))?;
+    {
+        let connection = state
+            .db
+            .lock()
+            .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+        settings_repo::set(&connection, "sticky_pinned", if pinned { "1" } else { "0" })?;
+    }
+
+    let window = app
+        .get_webview_window("sticky")
+        .ok_or_else(|| AppError::new("window", "The sticky note window is not available."))?;
+    window.set_always_on_top(pinned)?;
+    set_sticky_kwin_pinned(pinned);
+    Ok(pinned)
 }

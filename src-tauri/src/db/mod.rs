@@ -14,6 +14,7 @@ pub(crate) fn migrations() -> Migrations<'static> {
         M::up(include_str!("../../migrations/0002_initial.sql")),
         M::up(include_str!("../../migrations/0003_priority_pins.sql")),
         M::up(include_str!("../../migrations/0004_task_sort_order.sql")),
+        M::up(include_str!("../../migrations/0005_learning_notes.sql")),
     ])
 }
 
@@ -64,7 +65,7 @@ mod tests {
         migrations()
             .to_latest(&mut connection)
             .expect("second migration");
-        assert_eq!(schema_version(&connection).expect("schema version"), 4);
+        assert_eq!(schema_version(&connection).expect("schema version"), 5);
     }
 
     #[test]

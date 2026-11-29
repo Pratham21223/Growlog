@@ -9,6 +9,7 @@ import {
   Repeat,
   RotateCcw,
   Sun,
+  SunMoon,
   Trash2,
 } from "lucide-react";
 import {
@@ -23,7 +24,7 @@ import {
   showCaptureWindow,
   type BackupInfo,
 } from "@/lib/api";
-import { useTheme, type Theme } from "@/lib/theme";
+import { useTheme, type ThemePreference } from "@/lib/theme";
 import {
   applyFontScale,
   FONT_SCALES,
@@ -35,9 +36,14 @@ import { errorMessage } from "@/lib/utils";
 import { Button, Dialog, Field, Input, Spinner } from "@/components/ui";
 import { cn } from "@/lib/utils";
 
-const THEME_OPTIONS: { value: Theme; label: string; icon: typeof Sun }[] = [
+const THEME_OPTIONS: {
+  value: ThemePreference;
+  label: string;
+  icon: typeof Sun;
+}[] = [
   { value: "light", label: "Light", icon: Sun },
   { value: "dark", label: "Dark", icon: Moon },
+  { value: "auto", label: "Auto", icon: SunMoon },
 ];
 
 function formatBytes(bytes: number) {
@@ -63,7 +69,7 @@ export function SettingsPage({
   onNameChange: (name: string) => void;
 }) {
   const queryClient = useQueryClient();
-  const { theme, setTheme } = useTheme();
+  const { preference, setPreference } = useTheme();
   const { pushToast } = useToast();
   const [nameDraft, setNameDraft] = useState(name);
   const [fontScale, setFontScale] = useState(storedFontScale);
@@ -219,22 +225,22 @@ export function SettingsPage({
                 Choose the palette that fits your workspace.
               </p>
             </div>
-            <div className="grid gap-2 border-t border-line px-5 py-4 sm:grid-cols-2">
+            <div className="grid gap-2 border-t border-line px-5 py-4 sm:grid-cols-3">
               {THEME_OPTIONS.map(({ value, label, icon: Icon }) => (
                 <button
                   key={value}
                   type="button"
-                  onClick={() => setTheme(value)}
+                  onClick={() => setPreference(value)}
                   className={cn(
                     "relative flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-center text-xs font-medium transition",
-                    theme === value
+                    preference === value
                       ? "border-accent/40 bg-accent-soft text-accent-strong"
                       : "border-line bg-canvas text-muted hover:border-line-strong hover:text-ink",
                   )}
                 >
                   <Icon className="h-4 w-4" />
                   {label}
-                  {theme === value ? (
+                  {preference === value ? (
                     <Check className="absolute right-3 h-3.5 w-3.5" />
                   ) : null}
                 </button>

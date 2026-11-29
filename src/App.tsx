@@ -12,6 +12,7 @@ import {
   Search,
   Settings,
   Sun,
+  SunMoon,
 } from "lucide-react";
 import { refreshSchedule } from "@/lib/api";
 import { navigate, useHashRoute, type PageKey } from "@/lib/router";
@@ -71,7 +72,7 @@ function Sidebar({
   onSearch: () => void;
   name: string;
 }) {
-  const { theme, setTheme } = useTheme();
+  const { theme, preference, setPreference } = useTheme();
 
   return (
     <aside className="flex h-full w-[248px] shrink-0 flex-col border-r border-line bg-surface/70 px-3 py-4 backdrop-blur">
@@ -145,25 +146,30 @@ function Sidebar({
             Theme
           </span>
           <span className="text-[10px] text-faint">
-            {theme === "dark" ? "Dark" : "Light"}
+            {preference === "auto"
+              ? `Auto · ${theme === "dark" ? "Dark" : "Light"}`
+              : theme === "dark"
+                ? "Dark"
+                : "Light"}
           </span>
         </div>
-        <div className="grid grid-cols-2 gap-1 rounded-xl border border-line bg-canvas p-1">
+        <div className="grid grid-cols-3 gap-1 rounded-xl border border-line bg-canvas p-1">
           {(
             [
               { value: "light", icon: Sun, label: "Light" },
               { value: "dark", icon: Moon, label: "Dark" },
+              { value: "auto", icon: SunMoon, label: "Auto" },
             ] as const
           ).map(({ value, icon: Icon, label }) => (
             <button
               key={value}
               type="button"
               aria-label={`${label} theme`}
-              aria-pressed={theme === value}
-              onClick={() => setTheme(value)}
+              aria-pressed={preference === value}
+              onClick={() => setPreference(value)}
               className={cn(
                 "flex h-7 items-center justify-center gap-1.5 rounded-lg text-[11px] font-medium transition",
-                theme === value
+                preference === value
                   ? "bg-surface text-ink shadow-sm ring-1 ring-line"
                   : "text-muted hover:text-ink",
               )}
