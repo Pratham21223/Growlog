@@ -9,7 +9,7 @@ Growlog is a local-first desktop workspace: a daily task manager with priorities
 ## Highlights
 
 - **Today** — a task-only view with a personal greeting, a rerollable thought of the day, priority flags, carry-forward work, drag-to-reorder tasks, and double-click editing.
-- **Calendar** — day, week, and month views over the same task data, with a live completion strip and a “What I learned” note box saved with each day.
+- **Calendar** — day, week, and month views over the same task data, with a live completion strip and a “Today’s Ideas” list of notes created that day, including their scope.
 - **Activity** — a rolling 365-day contribution heatmap ending today, daily details, and current/longest streaks.
 - **Recurring tasks** — daily or selected-weekday rules that generate independent occurrences. Pause, resume, or stop a rule without losing history.
 - **Quick note** — press **Ctrl+Alt+N** (**Cmd+Alt+N** on macOS) from anywhere, write in a WYSIWYG Markdown editor, choose an optional scope, and save. **Ctrl+Alt+G** brings the main window forward. Both are listed in Settings.

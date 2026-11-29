@@ -151,13 +151,6 @@ export interface NoteDetail {
   missing: boolean;
 }
 
-export interface LearningNote {
-  entryDate: string;
-  body: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
 export interface Attachment {
   id: string;
   noteId: string;
@@ -311,14 +304,6 @@ export function getActivityDay(date: string) {
   return invoke<Task[]>("get_activity_day", { date });
 }
 
-export function getLearningNote(date: string) {
-  return invoke<LearningNote | null>("get_learning_note", { date });
-}
-
-export function saveLearningNote(input: { date: string; body: string }) {
-  return invoke<LearningNote | null>("save_learning_note", input);
-}
-
 export function listRecurrenceRules() {
   return invoke<RecurrenceRule[]>("list_recurrence_rules");
 }
@@ -357,6 +342,10 @@ export function captureNote(input: {
 
 export function listRecentNotes(limit = 5) {
   return invoke<NoteSummary[]>("list_recent_notes", { limit });
+}
+
+export function listNotesCreatedOn(date: string) {
+  return invoke<NoteSummary[]>("list_notes_created_on", { date });
 }
 
 export function listNotes(input: {

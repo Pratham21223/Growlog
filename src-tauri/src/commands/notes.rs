@@ -35,6 +35,18 @@ pub fn list_notes(
 }
 
 #[tauri::command]
+pub fn list_notes_created_on(
+    state: State<'_, AppState>,
+    date: String,
+) -> Result<Vec<NoteSummary>, AppError> {
+    let connection = state
+        .db
+        .lock()
+        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+    notes::list_created_on(&connection, &date)
+}
+
+#[tauri::command]
 pub fn download_note_markdown(
     app: tauri::AppHandle,
     title: String,

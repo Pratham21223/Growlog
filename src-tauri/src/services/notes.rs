@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use chrono::{Local, NaiveTime, SecondsFormat, TimeZone, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use walkdir::WalkDir;
@@ -418,6 +419,48 @@ pub fn list_recent(connection: &Connection, limit: i64) -> Result<Vec<NoteSummar
         "{SELECT_NOTE} WHERE n.state != 'missing' ORDER BY n.created_at DESC LIMIT ?1"
     ))?;
     let rows = statement.query_map([limit], map_note)?;
+    let mut notes = Vec::new();
+    for row in rows {
+        notes.push(row?);
+    }
+    Ok(notes)
+}
+
+fn local_day_bounds(day: &str) -> Result<(String, String), AppError> {
+    let date = crate::domain::date::parse_date(day)?;
+    let start = date.and_time(NaiveTime::MIN);
+    let end = date
+        .succ_opt()
+        .ok_or_else(|| AppError::new("validation", "The date is out of range."))?
+        .and_time(NaiveTime::MIN);
+    let start = Local
+        .from_local_datetime(&start)
+        .earliest()
+        .ok_or_else(|| AppError::new("validation", "The local day start is invalid."))?;
+    let end = Local
+        .from_local_datetime(&end)
+        .earliest()
+        .ok_or_else(|| AppError::new("validation", "The local day end is invalid."))?;
+    Ok((
+        start
+            .with_timezone(&Utc)
+            .to_rfc3339_opts(SecondsFormat::Millis, true),
+        end.with_timezone(&Utc)
+            .to_rfc3339_opts(SecondsFormat::Millis, true),
+    ))
+}
+
+/// Notes created during the local calendar day, regardless of later edits.
+pub fn list_created_on(connection: &Connection, day: &str) -> Result<Vec<NoteSummary>, AppError> {
+    let (start, end) = local_day_bounds(day)?;
+    let mut statement = connection.prepare(&format!(
+        "{SELECT_NOTE}
+         WHERE n.state != 'missing'
+           AND n.created_at >= ?1
+           AND n.created_at < ?2
+         ORDER BY n.created_at DESC"
+    ))?;
+    let rows = statement.query_map(params![start, end], map_note)?;
     let mut notes = Vec::new();
     for row in rows {
         notes.push(row?);
@@ -1257,6 +1300,39 @@ mod tests {
         );
         let content = fs::read_to_string(&imported_path).expect("imported");
         assert!(content.contains("growlog_id:"));
+    }
+
+    #[test]
+    fn lists_notes_by_creation_day_not_update_day() {
+        let connection = connection();
+        let vault = tempfile::tempdir().expect("vault");
+        let note = create_note(
+            &connection,
+            vault.path(),
+            "Today's idea",
+            None,
+            Some("First version"),
+        )
+        .expect("note");
+        save_note(
+            &connection,
+            vault.path(),
+            &note.id,
+            "Today's idea",
+            "Edited later",
+            None,
+            false,
+        )
+        .expect("update");
+
+        let today = crate::time::today_local();
+        let notes = list_created_on(&connection, &today).expect("today's notes");
+        assert!(notes.iter().any(|entry| entry.id == note.id));
+        assert!(
+            list_created_on(&connection, "2000-01-01")
+                .expect("other day")
+                .is_empty()
+        );
     }
 
     #[test]

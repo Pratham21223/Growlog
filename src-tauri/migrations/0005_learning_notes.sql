@@ -1,5 +1,5 @@
--- One free-form "what I learned" note per day, shown at the bottom of the
--- Calendar tab. An empty body removes the row.
+-- Legacy one-per-day learning note. Retained so databases from 0.1.1 keep
+-- their schema version; the Calendar now lists notes created today instead.
 
 CREATE TABLE learning_notes (
     entry_date TEXT PRIMARY KEY NOT NULL,
