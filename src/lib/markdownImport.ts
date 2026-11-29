@@ -8,7 +8,7 @@ export interface MarkdownPayload {
 function titleFromName(name: string) {
   return (
     name
-      .replace(/\.md$/i, "")
+      .replace(/\.(md|markdown)$/i, "")
       .replace(/[-_]+/g, " ")
       .trim()
       .slice(0, 200) || "Imported note"
@@ -43,7 +43,7 @@ export async function importMarkdownFiles(
 ) {
   let imported = 0;
   for (const file of files) {
-    if (!/\.md$/i.test(file.name)) continue;
+    if (!/\.(md|markdown)$/i.test(file.name)) continue;
     const { title, body } = splitFrontmatter(file.text);
     await createNote({
       title: title || titleFromName(file.name),

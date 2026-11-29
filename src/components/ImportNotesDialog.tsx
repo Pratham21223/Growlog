@@ -1,16 +1,44 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { FileText, Upload, X } from "lucide-react";
+import { FileArchive, FileText, Upload, X } from "lucide-react";
 import { importMarkdownFiles } from "@/lib/markdownImport";
 import { useToast } from "@/lib/toast";
 import { Button, Dialog, Field } from "@/components/ui";
 import { ScopeSelect } from "@/components/ScopeSelect";
-import type { Scope } from "@/lib/api";
+import { importMarkdownZip, type Scope } from "@/lib/api";
 
 function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+const MARKDOWN_NAME = /\.(md|markdown)$/i;
+const ZIP_NAME = /\.zip$/i;
+
+function isMarkdownFile(file: File) {
+  return MARKDOWN_NAME.test(file.name);
+}
+
+function isZipFile(file: File) {
+  return ZIP_NAME.test(file.name);
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () =>
+      reject(reader.error ?? new Error("Could not read that file."));
+    reader.onload = () => {
+      const result = reader.result;
+      if (typeof result !== "string") {
+        reject(new Error("Could not read that file."));
+        return;
+      }
+      resolve(result.slice(result.indexOf(",") + 1));
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 export function ImportNotesDialog({
@@ -40,18 +68,47 @@ export function ImportNotesDialog({
   }, [defaultScope, open]);
 
   const mutation = useMutation({
+    onMutate: () => setError(null),
     mutationFn: async () => {
-      const payload = await Promise.all(
-        files.map(async (file) => ({ name: file.name, text: await file.text() })),
-      );
-      return importMarkdownFiles(payload, scopeId || null);
+      let imported = 0;
+      let skipped = 0;
+      const markdownFiles = files.filter(isMarkdownFile);
+      if (markdownFiles.length > 0) {
+        const payload = await Promise.all(
+          markdownFiles.map(async (file) => ({
+            name: file.name,
+            text: await file.text(),
+          })),
+        );
+        imported += await importMarkdownFiles(payload, scopeId || null);
+      }
+      for (const file of files.filter(isZipFile)) {
+        const result = await importMarkdownZip({
+          fileName: file.name,
+          dataBase64: await fileToBase64(file),
+          scopeId: scopeId || null,
+        });
+        imported += result.imported;
+        skipped += result.skipped;
+      }
+      return { imported, skipped };
     },
-    onSuccess: (imported) => {
+    onSuccess: ({ imported, skipped }) => {
       void queryClient.invalidateQueries({ queryKey: ["notes"] });
       void queryClient.invalidateQueries({ queryKey: ["scopes"] });
       void queryClient.invalidateQueries({ queryKey: ["today"] });
+      if (imported === 0) {
+        setError(
+          `No new Markdown notes were imported${
+            skipped > 0 ? ` (${skipped} skipped)` : ""
+          }.`,
+        );
+        return;
+      }
       pushToast(
-        `${imported} Markdown ${imported === 1 ? "file" : "files"} imported.`,
+        `Imported ${imported} ${imported === 1 ? "note" : "notes"}${
+          skipped > 0 ? ` · ${skipped} skipped` : ""
+        }.`,
         "success",
       );
       onClose();
@@ -65,8 +122,8 @@ export function ImportNotesDialog({
     <Dialog
       open={open}
       onClose={onClose}
-      title="Import Markdown"
-      description="Add complete .md files to a scope. Growlog keeps the Markdown body and reads a title from frontmatter when present."
+      title="Import notes"
+      description="Add Markdown files or ZIP archives to a scope. Growlog extracts ZIP archives and imports every .md and .markdown file inside, keeping titles from frontmatter when present."
       footer={
         <>
           <Button variant="ghost" type="button" onClick={onClose}>
@@ -90,23 +147,25 @@ export function ImportNotesDialog({
             <Upload className="h-4 w-4" />
           </span>
           <span className="text-xs font-medium text-ink">
-            Choose .md files
+            Choose Markdown or ZIP files
           </span>
           <span className="text-[10px] text-faint">
-            Select one or more Markdown files from anywhere on this computer.
+            Select .md files, or a .zip archive containing Markdown notes.
           </span>
           <input
             type="file"
             multiple
-            accept=".md,text/markdown"
+            accept=".md,.markdown,.zip,text/markdown,application/zip"
             className="hidden"
             onChange={(event) => {
               const selected = Array.from(event.target.files ?? []).filter(
-                (file) => /\.md$/i.test(file.name),
+                (file) => isMarkdownFile(file) || isZipFile(file),
               );
               setFiles(selected);
               setError(
-                selected.length === 0 ? "Choose at least one .md file." : null,
+                selected.length === 0
+                  ? "Choose at least one .md, .markdown, or .zip file."
+                  : null,
               );
               event.target.value = "";
             }}
@@ -120,7 +179,11 @@ export function ImportNotesDialog({
                 key={`${file.name}-${file.size}-${index}`}
                 className="flex items-center gap-2 border-t border-line px-3 py-2 first:border-t-0"
               >
-                <FileText className="h-3.5 w-3.5 shrink-0 text-faint" />
+                {isZipFile(file) ? (
+                  <FileArchive className="h-3.5 w-3.5 shrink-0 text-faint" />
+                ) : (
+                  <FileText className="h-3.5 w-3.5 shrink-0 text-faint" />
+                )}
                 <span className="min-w-0 flex-1 truncate text-[11px] text-ink">
                   {file.name}
                 </span>

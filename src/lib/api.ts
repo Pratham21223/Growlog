@@ -253,8 +253,29 @@ export function updateScope(id: string, input: ScopeInput) {
   return invoke<Scope>("update_scope", { id, input });
 }
 
-export function deleteScope(id: string, reassignTo: string | null) {
-  return invoke<void>("delete_scope", { id, reassignTo });
+export function deleteScope(
+  id: string,
+  reassignTo: string | null,
+  deleteNotes = false,
+  deleteTasks = false,
+) {
+  return invoke<void>("delete_scope", {
+    id,
+    reassignTo,
+    deleteNotes,
+    deleteTasks,
+  });
+}
+
+export interface ScopeExportInfo {
+  path: string;
+  fileName: string;
+  sizeBytes: number;
+  noteCount: number;
+}
+
+export function exportScopeZip(scopeId: string) {
+  return invoke<ScopeExportInfo>("export_scope_zip", { scopeId });
 }
 
 export function getToday() {
@@ -359,8 +380,25 @@ export interface FolderImportResult {
   skipped: number;
 }
 
+export interface MarkdownImportResult {
+  imported: number;
+  skipped: number;
+}
+
 export function importMarkdownFolder(path: string) {
   return invoke<FolderImportResult>("import_markdown_folder", { path });
+}
+
+export function importMarkdownZipScope(path: string) {
+  return invoke<FolderImportResult>("import_markdown_zip_scope", { path });
+}
+
+export function importMarkdownZip(input: {
+  fileName: string;
+  dataBase64: string;
+  scopeId: string | null;
+}) {
+  return invoke<MarkdownImportResult>("import_markdown_zip", input);
 }
 
 export function listNotes(input: {

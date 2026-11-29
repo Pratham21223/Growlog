@@ -351,7 +351,7 @@ function VaultListPage() {
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="secondary" onClick={() => setImportOpen(true)}>
             <Upload className="h-4 w-4" />
-            Import .md
+            Import
           </Button>
           <Button
             variant="primary"

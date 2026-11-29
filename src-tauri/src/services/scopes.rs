@@ -1,7 +1,11 @@
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::collections::HashSet;
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::{Component, Path, PathBuf};
 
 use rusqlite::Connection;
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipWriter};
 
 use crate::db::repositories::scopes as scope_repo;
 use crate::domain::scope;
@@ -15,6 +19,15 @@ pub struct ScopeInput {
     pub description: Option<String>,
     pub color: Option<String>,
     pub icon: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScopeExportInfo {
+    pub path: String,
+    pub file_name: String,
+    pub size_bytes: u64,
+    pub note_count: usize,
 }
 
 fn ensure_scope_folder(vault_path: &Path, slug: &str) -> Result<PathBuf, AppError> {
@@ -64,6 +77,169 @@ pub fn ensure_vault_dirs(vault_path: &Path) -> Result<(), AppError> {
 
 pub fn list(connection: &Connection) -> Result<Vec<scope_repo::Scope>, AppError> {
     scope_repo::list(connection)
+}
+
+fn safe_relative_path(value: &str) -> Option<&Path> {
+    let path = Path::new(value);
+    if path.is_absolute()
+        || !path
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+    {
+        return None;
+    }
+    Some(path)
+}
+
+fn zip_path(path: &Path) -> String {
+    path.components()
+        .filter_map(|component| match component {
+            Component::Normal(value) => Some(value.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn unique_export_name(directory: &Path, slug: &str) -> String {
+    for suffix in 0..10_000 {
+        let name = if suffix == 0 {
+            format!("{slug}.zip")
+        } else {
+            format!("{slug}-{}.zip", suffix + 1)
+        };
+        if !directory.join(&name).exists() {
+            return name;
+        }
+    }
+    format!("{slug}-{}.zip", uuid::Uuid::now_v7())
+}
+
+fn export_stem(name: &str, slug: &str) -> String {
+    let stem = name
+        .chars()
+        .map(|character| {
+            if character.is_alphanumeric() || matches!(character, ' ' | '-' | '_') {
+                character
+            } else {
+                ' '
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if stem.is_empty() {
+        slug.to_string()
+    } else {
+        stem.chars().take(60).collect()
+    }
+}
+
+/// Export every note in a scope, plus its attachments, as a shareable ZIP.
+/// Notes keep their vault-relative paths so Markdown image links still work
+/// when the archive is opened outside Growlog.
+pub fn export_zip(
+    connection: &Connection,
+    vault_path: &Path,
+    scope_id: &str,
+    directory: &Path,
+) -> Result<ScopeExportInfo, AppError> {
+    let scope = scope_repo::find_by_id(connection, scope_id)?
+        .ok_or_else(|| AppError::new("not_found", "Scope not found."))?;
+    fs::create_dir_all(directory)
+        .map_err(|error| AppError::io(format!("Cannot create {}", directory.display()), error))?;
+
+    let file_name = unique_export_name(directory, &export_stem(&scope.name, &scope.slug));
+    let path = directory.join(&file_name);
+    let file =
+        File::create(&path).map_err(|error| AppError::io("Cannot create the scope ZIP", error))?;
+    let mut zip = ZipWriter::new(file);
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    let mut note_count = 0usize;
+    let mut seen = HashSet::new();
+
+    let result = (|| -> Result<(), AppError> {
+        let mut statement = connection.prepare(
+            "SELECT file_path FROM notes
+             WHERE scope_id = ?1 AND state != 'missing'
+             ORDER BY file_path",
+        )?;
+        let rows = statement.query_map([scope_id], |row| row.get::<_, String>(0))?;
+        for row in rows {
+            let relative = row?;
+            let Some(relative) = safe_relative_path(&relative) else {
+                continue;
+            };
+            let source = vault_path.join(relative);
+            let Ok(bytes) = fs::read(&source) else {
+                tracing::warn!(path = %source.display(), "skipping missing note in scope export");
+                continue;
+            };
+            let name = zip_path(relative);
+            if name.is_empty() || !seen.insert(name.clone()) {
+                continue;
+            }
+            zip.start_file(name, options)
+                .map_err(|error| AppError::new("export", error.to_string()))?;
+            zip.write_all(&bytes)
+                .map_err(|error| AppError::new("export", error.to_string()))?;
+            note_count += 1;
+        }
+
+        let mut statement = connection.prepare(
+            "SELECT a.file_path FROM attachments a
+             JOIN notes n ON n.id = a.note_id
+             WHERE n.scope_id = ?1 AND n.state != 'missing'",
+        )?;
+        let rows = statement.query_map([scope_id], |row| row.get::<_, String>(0))?;
+        for row in rows {
+            let relative = row?;
+            let Some(relative) = safe_relative_path(&relative) else {
+                continue;
+            };
+            let source = vault_path.join(relative);
+            let Ok(bytes) = fs::read(&source) else {
+                tracing::warn!(path = %source.display(), "skipping missing attachment in scope export");
+                continue;
+            };
+            let name = zip_path(relative);
+            if name.is_empty() || !seen.insert(name.clone()) {
+                continue;
+            }
+            zip.start_file(name, options)
+                .map_err(|error| AppError::new("export", error.to_string()))?;
+            zip.write_all(&bytes)
+                .map_err(|error| AppError::new("export", error.to_string()))?;
+        }
+        Ok(())
+    })();
+
+    if let Err(error) = result {
+        drop(zip);
+        let _ = fs::remove_file(&path);
+        return Err(error);
+    }
+    if note_count == 0 {
+        drop(zip);
+        let _ = fs::remove_file(&path);
+        return Err(AppError::new(
+            "validation",
+            "This scope does not have any notes to export.",
+        ));
+    }
+
+    zip.finish()
+        .map_err(|error| AppError::new("export", error.to_string()))?;
+    let size_bytes = fs::metadata(&path)
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
+    Ok(ScopeExportInfo {
+        path: path.display().to_string(),
+        file_name,
+        size_bytes,
+        note_count,
+    })
 }
 
 pub fn create(
@@ -202,6 +378,53 @@ mod tests {
         let created = create(&connection, vault.path(), input("System Design")).expect("create");
         assert_eq!(created.slug, "system-design");
         assert!(vault.path().join("system-design").is_dir());
+    }
+
+    #[test]
+    fn export_zip_contains_scope_notes_and_attachments() {
+        let connection = connection();
+        let vault = tempfile::tempdir().expect("vault");
+        let scope = create(&connection, vault.path(), input("Operating Systems")).expect("scope");
+        let note = crate::services::notes::create_note(
+            &connection,
+            vault.path(),
+            "Scheduling",
+            Some(&scope.id),
+            Some("Round robin."),
+        )
+        .expect("note");
+        let attachment = crate::services::notes::save_attachment(
+            &connection,
+            vault.path(),
+            &note.id,
+            "diagram.png",
+            "image/png",
+            "iVBORw0KGgo=",
+        )
+        .expect("attachment");
+
+        let downloads = tempfile::tempdir().expect("downloads");
+        let info = export_zip(&connection, vault.path(), &scope.id, downloads.path())
+            .expect("scope export");
+        assert_eq!(info.note_count, 1);
+        assert!(info.file_name.ends_with(".zip"));
+        assert!(Path::new(&info.path).is_file());
+
+        let file = File::open(&info.path).expect("ZIP file");
+        let mut archive = zip::ZipArchive::new(file).expect("ZIP archive");
+        let mut names = Vec::new();
+        for index in 0..archive.len() {
+            names.push(
+                archive
+                    .by_index(index)
+                    .expect("ZIP entry")
+                    .name()
+                    .expect("ZIP entry name")
+                    .to_string(),
+            );
+        }
+        assert!(names.iter().any(|name| name.ends_with("scheduling.md")));
+        assert!(names.iter().any(|name| name == &attachment.file_path));
     }
 
     #[test]

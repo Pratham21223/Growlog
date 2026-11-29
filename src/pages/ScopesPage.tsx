@@ -1,18 +1,29 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   ArrowRight,
+  ChevronDown,
+  Download,
+  FileArchive,
   FolderPlus,
   FolderOpen,
   Boxes,
+  LoaderCircle,
   Pencil,
   Plus,
   Trash2,
+  Upload,
 } from "lucide-react";
-import { importMarkdownFolder, listScopes, type Scope } from "@/lib/api";
+import {
+  exportScopeZip,
+  importMarkdownFolder,
+  importMarkdownZipScope,
+  listScopes,
+  type Scope,
+} from "@/lib/api";
 import { navigate } from "@/lib/router";
-import { errorMessage } from "@/lib/utils";
+import { cn, errorMessage } from "@/lib/utils";
 import { useToast } from "@/lib/toast";
 import { Badge, Button, EmptyState, Spinner } from "@/components/ui";
 import { ScopeIcon } from "@/components/ScopeIcon";
@@ -21,16 +32,116 @@ import {
   ScopeFormDialog,
 } from "@/components/ScopeDialogs";
 
+function ImportMenu({
+  onFolder,
+  onZip,
+  loading,
+}: {
+  onFolder: () => void;
+  onZip: () => void;
+  loading: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!containerRef.current?.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div ref={containerRef} className="relative">
+      <Button
+        variant="secondary"
+        onClick={() => setOpen((current) => !current)}
+        loading={loading}
+        aria-haspopup="menu"
+        aria-expanded={open}
+      >
+        <Upload className="h-4 w-4" />
+        Import
+        <ChevronDown
+          className={cn("h-3.5 w-3.5 transition-transform", open && "rotate-180")}
+        />
+      </Button>
+      {open ? (
+        <div
+          role="menu"
+          className="absolute right-0 z-30 mt-1 w-64 overflow-hidden rounded-xl border border-line bg-surface p-1 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.55)]"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onFolder();
+            }}
+            className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition hover:bg-surface-2 focus:bg-surface-2 focus:outline-none"
+          >
+            <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-muted">
+              <FolderOpen className="h-3.5 w-3.5" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-[12px] font-medium text-ink">Folder</span>
+              <span className="mt-0.5 block text-[10px] leading-4 text-faint">
+                Create a scope from a folder of Markdown notes.
+              </span>
+            </span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onZip();
+            }}
+            className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition hover:bg-surface-2 focus:bg-surface-2 focus:outline-none"
+          >
+            <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-muted">
+              <FileArchive className="h-3.5 w-3.5" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-[12px] font-medium text-ink">
+                ZIP archive
+              </span>
+              <span className="mt-0.5 block text-[10px] leading-4 text-faint">
+                Extract its Markdown files into a new scope.
+              </span>
+            </span>
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function ScopeCard({
   scope,
   onOpen,
   onEdit,
   onDelete,
+  onDownload,
+  downloading,
 }: {
   scope: Scope;
   onOpen: () => void;
   onEdit: () => void;
   onDelete: () => void;
+  onDownload: () => void;
+  downloading: boolean;
 }) {
   return (
     <article
@@ -54,29 +165,48 @@ function ScopeCard({
             {scope.taskCount} tasks · {scope.noteCount} notes
           </p>
         </div>
-        <div className="flex items-center gap-1 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
+        <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={(event) => {
               event.stopPropagation();
-              onEdit();
+              onDownload();
             }}
-            aria-label={`Edit ${scope.name}`}
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-faint hover:bg-surface-2 hover:text-ink"
+            disabled={downloading}
+            aria-label={`Download ${scope.name} as a ZIP archive`}
+            title="Download as ZIP"
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-faint transition hover:bg-surface-2 hover:text-ink disabled:cursor-wait disabled:opacity-60"
           >
-            <Pencil className="h-3.5 w-3.5" />
+            {downloading ? (
+              <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Download className="h-3.5 w-3.5" />
+            )}
           </button>
-          <button
-            type="button"
-            onClick={(event) => {
-              event.stopPropagation();
-              onDelete();
-            }}
-            aria-label={`Delete ${scope.name}`}
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-faint hover:bg-danger/10 hover:text-danger"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
+          <div className="flex items-center gap-1 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onEdit();
+              }}
+              aria-label={`Edit ${scope.name}`}
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-faint hover:bg-surface-2 hover:text-ink"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onDelete();
+              }}
+              aria-label={`Delete ${scope.name}`}
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-faint hover:bg-danger/10 hover:text-danger"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
       </div>
       <p className="mt-3 line-clamp-2 min-h-10 text-xs leading-5 text-muted">
@@ -101,8 +231,11 @@ export function ScopesPage() {
   const [editing, setEditing] = useState<Scope | null>(null);
   const [deleting, setDeleting] = useState<Scope | null>(null);
 
-  const folderMutation = useMutation({
-    mutationFn: (path: string) => importMarkdownFolder(path),
+  const importMutation = useMutation({
+    mutationFn: ({ kind, path }: { kind: "folder" | "zip"; path: string }) =>
+      kind === "folder"
+        ? importMarkdownFolder(path)
+        : importMarkdownZipScope(path),
     onSuccess: ({ scope, imported, skipped }) => {
       void queryClient.invalidateQueries({ queryKey: ["scopes"] });
       void queryClient.invalidateQueries({ queryKey: ["notes"] });
@@ -118,6 +251,16 @@ export function ScopesPage() {
     onError: (cause) => pushToast(errorMessage(cause), "error"),
   });
 
+  const exportMutation = useMutation({
+    mutationFn: (scope: Scope) => exportScopeZip(scope.id),
+    onSuccess: (info) =>
+      pushToast(
+        `ZIP saved to ${info.path}${info.noteCount === 1 ? " · 1 note" : ` · ${info.noteCount} notes`}.`,
+        "success",
+      ),
+    onError: (cause) => pushToast(errorMessage(cause), "error"),
+  });
+
   const chooseFolder = async () => {
     try {
       const selected = await open({
@@ -126,7 +269,23 @@ export function ScopesPage() {
         title: "Choose a folder",
       });
       if (typeof selected === "string") {
-        folderMutation.mutate(selected);
+        importMutation.mutate({ kind: "folder", path: selected });
+      }
+    } catch (cause) {
+      pushToast(errorMessage(cause), "error");
+    }
+  };
+
+  const chooseZip = async () => {
+    try {
+      const selected = await open({
+        directory: false,
+        multiple: false,
+        filters: [{ name: "ZIP archive", extensions: ["zip"] }],
+        title: "Choose a ZIP archive",
+      });
+      if (typeof selected === "string") {
+        importMutation.mutate({ kind: "zip", path: selected });
       }
     } catch (cause) {
       pushToast(errorMessage(cause), "error");
@@ -154,14 +313,11 @@ export function ScopesPage() {
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="secondary"
-            onClick={() => void chooseFolder()}
-            loading={folderMutation.isPending}
-          >
-            <FolderOpen className="h-4 w-4" />
-            Import folder
-          </Button>
+          <ImportMenu
+            onFolder={() => void chooseFolder()}
+            onZip={() => void chooseZip()}
+            loading={importMutation.isPending}
+          />
           <Button variant="primary" onClick={openCreate}>
             <Plus className="h-4 w-4" />
             New scope
@@ -186,6 +342,11 @@ export function ScopesPage() {
               onOpen={() => navigate("vault", { scope: scope.id })}
               onEdit={() => openEdit(scope)}
               onDelete={() => setDeleting(scope)}
+              onDownload={() => exportMutation.mutate(scope)}
+              downloading={
+                exportMutation.isPending &&
+                exportMutation.variables?.id === scope.id
+              }
             />
           ))}
           <button

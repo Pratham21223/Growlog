@@ -1,6 +1,8 @@
 use std::fs;
+use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -13,6 +15,8 @@ use crate::services::scopes::{self as scope_service, ScopeInput};
 use crate::state::AppState;
 
 const MAX_MARKDOWN_BYTES: u64 = 5 * 1024 * 1024;
+const MAX_ZIP_BYTES: usize = 50 * 1024 * 1024;
+const MAX_ZIP_ENTRIES: usize = 10_000;
 
 fn is_markdown_path(path: &Path) -> bool {
     matches!(
@@ -28,6 +32,13 @@ fn is_markdown_path(path: &Path) -> bool {
 #[serde(rename_all = "camelCase")]
 pub struct FolderImportResult {
     pub scope: scope_repo::Scope,
+    pub imported: usize,
+    pub skipped: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarkdownImportResult {
     pub imported: usize,
     pub skipped: usize,
 }
@@ -63,24 +74,10 @@ fn title_from_markdown_path(path: &Path) -> String {
     }
 }
 
-fn import_markdown_folder_inner(
-    connection: &rusqlite::Connection,
-    vault_path: &Path,
-    folder: &Path,
-) -> Result<FolderImportResult, AppError> {
-    let folder = folder
-        .canonicalize()
-        .map_err(|error| AppError::io("Cannot open the selected folder", error))?;
-    if !folder.is_dir() {
-        return Err(AppError::new(
-            "validation",
-            "The selected path is not a folder.",
-        ));
-    }
-
+fn collect_markdown_files(folder: &Path) -> Result<(Vec<PathBuf>, usize), AppError> {
     let mut files = Vec::new();
     let mut skipped = 0usize;
-    for entry in WalkDir::new(&folder)
+    for entry in WalkDir::new(folder)
         .follow_links(false)
         .into_iter()
         .filter_entry(|entry| {
@@ -105,51 +102,19 @@ fn import_markdown_folder_inner(
         files.push(entry.into_path());
     }
     files.sort();
+    Ok((files, skipped))
+}
 
-    if files.is_empty() {
-        return Err(AppError::new(
-            "validation",
-            "That folder does not contain any Markdown files.",
-        ));
-    }
-
-    let folder_name = folder
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("Notes")
-        .trim()
-        .chars()
-        .take(60)
-        .collect::<String>();
-    let folder_name = if folder_name.is_empty() {
-        "Notes".to_string()
-    } else {
-        folder_name
-    };
-
-    let existing = scope_repo::list(connection)?
-        .into_iter()
-        .find(|scope| scope.name.eq_ignore_ascii_case(&folder_name));
-    let scope = match existing {
-        Some(scope) => scope,
-        None => {
-            let description = format!("Markdown notes from {}", folder.display());
-            scope_service::create(
-                connection,
-                vault_path,
-                ScopeInput {
-                    name: folder_name,
-                    description: Some(description.chars().take(500).collect()),
-                    color: None,
-                    icon: None,
-                },
-            )?
-        }
-    };
-
+fn import_markdown_files_into_scope(
+    connection: &rusqlite::Connection,
+    vault_path: &Path,
+    files: &[PathBuf],
+    scope_id: Option<&str>,
+) -> Result<(usize, usize), AppError> {
     let mut imported = 0usize;
+    let mut skipped = 0usize;
     for path in files {
-        let content = match fs::read_to_string(&path) {
+        let content = match fs::read_to_string(path) {
             Ok(content) => content,
             Err(error) => {
                 tracing::warn!(path = %path.display(), %error, "could not read Markdown file");
@@ -159,18 +124,18 @@ fn import_markdown_folder_inner(
         };
         let (frontmatter, body) = notes::split_frontmatter(&content);
         let title =
-            frontmatter_title(frontmatter).unwrap_or_else(|| title_from_markdown_path(&path));
+            frontmatter_title(frontmatter).unwrap_or_else(|| title_from_markdown_path(path));
         let already_exists: i64 = connection.query_row(
             "SELECT COUNT(*) FROM notes
-             WHERE scope_id = ?1 AND title = ?2 AND state != 'missing'",
-            params![scope.id, title],
+             WHERE scope_id IS ?1 AND title = ?2 AND state != 'missing'",
+            params![scope_id, title],
             |row| row.get(0),
         )?;
         if already_exists > 0 {
             skipped += 1;
             continue;
         }
-        match notes::create_note(connection, vault_path, &title, Some(&scope.id), Some(body)) {
+        match notes::create_note(connection, vault_path, &title, scope_id, Some(body)) {
             Ok(_) => imported += 1,
             Err(error) => {
                 tracing::warn!(path = %path.display(), %error, "could not import Markdown file");
@@ -178,12 +143,286 @@ fn import_markdown_folder_inner(
             }
         }
     }
+    Ok((imported, skipped))
+}
+
+fn find_or_create_scope(
+    connection: &rusqlite::Connection,
+    vault_path: &Path,
+    name: &str,
+    description: &str,
+) -> Result<scope_repo::Scope, AppError> {
+    let existing = scope_repo::list(connection)?
+        .into_iter()
+        .find(|scope| scope.name.eq_ignore_ascii_case(name));
+    if let Some(scope) = existing {
+        return Ok(scope);
+    }
+    scope_service::create(
+        connection,
+        vault_path,
+        ScopeInput {
+            name: name.to_string(),
+            description: Some(description.chars().take(500).collect()),
+            color: None,
+            icon: None,
+        },
+    )
+}
+
+fn import_scope_name(value: &str) -> String {
+    let name = value.trim().chars().take(60).collect::<String>();
+    if name.is_empty() {
+        "Notes".to_string()
+    } else {
+        name
+    }
+}
+
+fn import_markdown_folder_inner(
+    connection: &rusqlite::Connection,
+    vault_path: &Path,
+    folder: &Path,
+) -> Result<FolderImportResult, AppError> {
+    let folder = folder
+        .canonicalize()
+        .map_err(|error| AppError::io("Cannot open the selected folder", error))?;
+    if !folder.is_dir() {
+        return Err(AppError::new(
+            "validation",
+            "The selected path is not a folder.",
+        ));
+    }
+
+    let (files, mut skipped) = collect_markdown_files(&folder)?;
+    if files.is_empty() {
+        return Err(AppError::new(
+            "validation",
+            "That folder does not contain any Markdown files.",
+        ));
+    }
+
+    let folder_name = import_scope_name(
+        folder
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("Notes"),
+    );
+    let description = format!("Markdown notes from {}", folder.display());
+    let scope = find_or_create_scope(connection, vault_path, &folder_name, &description)?;
+    let (imported, import_skipped) =
+        import_markdown_files_into_scope(connection, vault_path, &files, Some(&scope.id))?;
+    skipped += import_skipped;
 
     Ok(FolderImportResult {
         scope,
         imported,
         skipped,
     })
+}
+
+/// Extracts Markdown entries from a ZIP into a temporary folder so ZIP imports
+/// behave exactly like importing a folder. The temporary tree is removed when
+/// this value is dropped.
+struct ExtractedZip {
+    directory: PathBuf,
+    skipped: usize,
+}
+
+impl Drop for ExtractedZip {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.directory);
+        if let Some(parent) = self.directory.parent() {
+            let _ = fs::remove_dir(parent);
+        }
+    }
+}
+
+fn extract_markdown_zip(vault_path: &Path, bytes: Vec<u8>) -> Result<ExtractedZip, AppError> {
+    if bytes.len() > MAX_ZIP_BYTES {
+        return Err(AppError::new(
+            "validation",
+            "ZIP archives larger than 50 MB are not supported.",
+        ));
+    }
+
+    let directory = vault_path
+        .join(".imports")
+        .join(uuid::Uuid::now_v7().to_string());
+    fs::create_dir_all(&directory)
+        .map_err(|error| AppError::io("Cannot prepare the ZIP import", error))?;
+    let mut extracted = ExtractedZip {
+        directory,
+        skipped: 0,
+    };
+
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|error| {
+        AppError::new(
+            "validation",
+            format!("That ZIP file could not be opened: {error}"),
+        )
+    })?;
+    if archive.len() > MAX_ZIP_ENTRIES {
+        return Err(AppError::new(
+            "validation",
+            "That ZIP archive contains too many files.",
+        ));
+    }
+
+    let mut extracted_bytes = 0u64;
+    for index in 0..archive.len() {
+        let mut entry = match archive.by_index(index) {
+            Ok(entry) => entry,
+            Err(error) => {
+                tracing::warn!(index, %error, "could not read ZIP entry");
+                extracted.skipped += 1;
+                continue;
+            }
+        };
+        if entry.is_dir() {
+            continue;
+        }
+        let Some(relative) = entry.enclosed_name() else {
+            extracted.skipped += 1;
+            continue;
+        };
+        if relative
+            .components()
+            .any(|component| component.as_os_str().to_string_lossy().starts_with('.'))
+        {
+            continue;
+        }
+        if !is_markdown_path(&relative) {
+            continue;
+        }
+        if entry.size() > MAX_MARKDOWN_BYTES {
+            extracted.skipped += 1;
+            continue;
+        }
+        extracted_bytes = extracted_bytes.saturating_add(entry.size());
+        if extracted_bytes > MAX_ZIP_BYTES as u64 {
+            return Err(AppError::new(
+                "validation",
+                "That ZIP archive expands to too much Markdown data.",
+            ));
+        }
+        let destination = extracted.directory.join(&relative);
+        if let Some(parent) = destination.parent()
+            && let Err(error) = fs::create_dir_all(parent)
+        {
+            tracing::warn!(path = %parent.display(), %error, "could not create ZIP import folder");
+            extracted.skipped += 1;
+            continue;
+        }
+        let mut data = Vec::with_capacity(entry.size() as usize);
+        if entry.read_to_end(&mut data).is_err() {
+            extracted.skipped += 1;
+            continue;
+        }
+        if let Err(error) = fs::write(&destination, data) {
+            tracing::warn!(path = %destination.display(), %error, "could not write ZIP import file");
+            extracted.skipped += 1;
+        }
+    }
+
+    Ok(extracted)
+}
+
+fn zip_scope_name(path: &Path) -> String {
+    import_scope_name(
+        path.file_stem()
+            .and_then(|value| value.to_str())
+            .unwrap_or("Notes"),
+    )
+}
+
+fn import_markdown_zip_scope_inner(
+    connection: &rusqlite::Connection,
+    vault_path: &Path,
+    path: &Path,
+) -> Result<FolderImportResult, AppError> {
+    let path = path
+        .canonicalize()
+        .map_err(|error| AppError::io("Cannot open the selected ZIP file", error))?;
+    if !path.is_file() {
+        return Err(AppError::new(
+            "validation",
+            "The selected path is not a ZIP file.",
+        ));
+    }
+    if !path
+        .extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|value| value.eq_ignore_ascii_case("zip"))
+    {
+        return Err(AppError::new(
+            "validation",
+            "Only .zip archives can be imported.",
+        ));
+    }
+    let metadata = fs::metadata(&path)
+        .map_err(|error| AppError::io("Cannot inspect the selected ZIP file", error))?;
+    if metadata.len() > MAX_ZIP_BYTES as u64 {
+        return Err(AppError::new(
+            "validation",
+            "ZIP archives larger than 50 MB are not supported.",
+        ));
+    }
+    let bytes = fs::read(&path)
+        .map_err(|error| AppError::io("Cannot read the selected ZIP file", error))?;
+    let extracted = extract_markdown_zip(vault_path, bytes)?;
+    let (files, mut skipped) = collect_markdown_files(&extracted.directory)?;
+    skipped += extracted.skipped;
+    if files.is_empty() {
+        return Err(AppError::new(
+            "validation",
+            "That ZIP archive does not contain any Markdown files.",
+        ));
+    }
+
+    let scope_name = zip_scope_name(&path);
+    let description = format!("Markdown notes from {}", path.display());
+    let scope = find_or_create_scope(connection, vault_path, &scope_name, &description)?;
+    let (imported, import_skipped) =
+        import_markdown_files_into_scope(connection, vault_path, &files, Some(&scope.id))?;
+    skipped += import_skipped;
+
+    Ok(FolderImportResult {
+        scope,
+        imported,
+        skipped,
+    })
+}
+
+fn import_markdown_zip_inner(
+    connection: &rusqlite::Connection,
+    vault_path: &Path,
+    bytes: Vec<u8>,
+    scope_id: Option<&str>,
+) -> Result<MarkdownImportResult, AppError> {
+    if let Some(scope_id) = scope_id
+        && scope_repo::find_by_id(connection, scope_id)?.is_none()
+    {
+        return Err(AppError::new(
+            "validation",
+            "The selected scope does not exist.",
+        ));
+    }
+
+    let extracted = extract_markdown_zip(vault_path, bytes)?;
+    let (files, mut skipped) = collect_markdown_files(&extracted.directory)?;
+    skipped += extracted.skipped;
+    if files.is_empty() {
+        return Err(AppError::new(
+            "validation",
+            "That ZIP archive does not contain any Markdown files.",
+        ));
+    }
+
+    let (imported, import_skipped) =
+        import_markdown_files_into_scope(connection, vault_path, &files, scope_id)?;
+    skipped += import_skipped;
+    Ok(MarkdownImportResult { imported, skipped })
 }
 
 #[tauri::command]
@@ -201,6 +440,51 @@ pub fn import_markdown_folder(
         .lock()
         .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
     import_markdown_folder_inner(&connection, &vault_path, Path::new(&path))
+}
+
+#[tauri::command]
+pub fn import_markdown_zip_scope(
+    state: tauri::State<'_, AppState>,
+    path: String,
+) -> Result<FolderImportResult, AppError> {
+    let vault_path = state
+        .vault_path
+        .read()
+        .map_err(|_| AppError::new("vault_lock", "The vault path lock is poisoned."))?
+        .clone();
+    let connection = state
+        .db
+        .lock()
+        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+    import_markdown_zip_scope_inner(&connection, &vault_path, Path::new(&path))
+}
+
+#[tauri::command]
+pub fn import_markdown_zip(
+    state: tauri::State<'_, AppState>,
+    file_name: String,
+    data_base64: String,
+    scope_id: Option<String>,
+) -> Result<MarkdownImportResult, AppError> {
+    if !file_name.trim().to_ascii_lowercase().ends_with(".zip") {
+        return Err(AppError::new(
+            "validation",
+            "Only .zip archives can be imported with this command.",
+        ));
+    }
+    let bytes = STANDARD
+        .decode(data_base64)
+        .map_err(|_| AppError::new("validation", "The ZIP archive data is not valid base64."))?;
+    let vault_path = state
+        .vault_path
+        .read()
+        .map_err(|_| AppError::new("vault_lock", "The vault path lock is poisoned."))?
+        .clone();
+    let connection = state
+        .db
+        .lock()
+        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+    import_markdown_zip_inner(&connection, &vault_path, bytes, scope_id.as_deref())
 }
 
 fn normalize_relative(path: &Path) -> String {
@@ -394,6 +678,35 @@ pub fn take_pending_open_note(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db;
+    use rusqlite::Connection;
+    use std::io::Write;
+
+    fn connection() -> Connection {
+        let mut connection = Connection::open_in_memory().expect("in-memory database");
+        connection
+            .execute_batch("PRAGMA foreign_keys = ON;")
+            .expect("foreign keys");
+        db::migrations()
+            .to_latest(&mut connection)
+            .expect("migrations");
+        connection
+    }
+
+    fn zip_bytes(entries: &[(&str, &str)]) -> Vec<u8> {
+        let mut buffer = Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut buffer);
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            for (name, content) in entries {
+                writer.start_file(*name, options).expect("zip entry");
+                writer.write_all(content.as_bytes()).expect("zip write");
+            }
+            writer.finish().expect("zip finish");
+        }
+        buffer.into_inner()
+    }
 
     #[test]
     fn markdown_extension_detection_is_case_insensitive() {
@@ -413,5 +726,93 @@ mod tests {
             Some("Plain title".to_string())
         );
         assert_eq!(frontmatter_title(Some("tags: notes")), None);
+    }
+
+    #[test]
+    fn zip_imports_all_markdown_files_and_skips_other_entries() {
+        let connection = connection();
+        let vault = tempfile::tempdir().expect("vault");
+        let bytes = zip_bytes(&[
+            ("Alpha.md", "# Alpha\n\nBody"),
+            (
+                "folder/beta.markdown",
+                "---\ntitle: \"Beta Note\"\n---\n\nBeta body",
+            ),
+            ("folder/image.png", "not really an image"),
+            ("__MACOSX/._Alpha.md", "junk"),
+        ]);
+
+        let result =
+            import_markdown_zip_inner(&connection, vault.path(), bytes, None).expect("ZIP import");
+        assert_eq!(result.imported, 2);
+        assert_eq!(result.skipped, 0);
+
+        let mut statement = connection
+            .prepare("SELECT title FROM notes ORDER BY title")
+            .expect("query");
+        let titles = statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .expect("titles")
+            .collect::<Result<Vec<_>, _>>()
+            .expect("rows");
+        assert_eq!(titles, vec!["Alpha", "Beta Note"]);
+
+        let again = import_markdown_zip_inner(
+            &connection,
+            vault.path(),
+            zip_bytes(&[
+                ("Alpha.md", "# Alpha\n\nBody"),
+                (
+                    "folder/beta.markdown",
+                    "---\ntitle: \"Beta Note\"\n---\n\nBeta body",
+                ),
+            ]),
+            None,
+        )
+        .expect("second ZIP import");
+        assert_eq!(again.imported, 0);
+        assert_eq!(again.skipped, 2);
+    }
+
+    #[test]
+    fn zip_scope_import_creates_scope_named_after_archive() {
+        let connection = connection();
+        let vault = tempfile::tempdir().expect("vault");
+        let archive_dir = tempfile::tempdir().expect("archive dir");
+        let archive_path = archive_dir.path().join("Operating Systems.zip");
+        fs::write(
+            &archive_path,
+            zip_bytes(&[
+                ("processes.md", "# Processes\n\nScheduling."),
+                ("memory.md", "# Memory\n\nPaging."),
+            ]),
+        )
+        .expect("write ZIP");
+
+        let result = import_markdown_zip_scope_inner(&connection, vault.path(), &archive_path)
+            .expect("scope ZIP import");
+        assert_eq!(result.scope.name, "Operating Systems");
+        assert_eq!(result.imported, 2);
+        assert_eq!(result.skipped, 0);
+        assert!(!vault.path().join(".imports").exists());
+    }
+
+    #[test]
+    fn zip_import_rejects_invalid_archives_and_empty_markdown() {
+        let connection = connection();
+        let vault = tempfile::tempdir().expect("vault");
+        assert!(
+            import_markdown_zip_inner(&connection, vault.path(), b"not a zip".to_vec(), None)
+                .is_err()
+        );
+        assert!(
+            import_markdown_zip_inner(
+                &connection,
+                vault.path(),
+                zip_bytes(&[("image.png", "not markdown")]),
+                None,
+            )
+            .is_err()
+        );
     }
 }
