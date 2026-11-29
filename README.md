@@ -6,6 +6,10 @@ Growlog is a local-first desktop workspace: a daily task manager with priorities
 
 **Status: Growlog 0.1.1 — feature-complete desktop release.** The app is built and smoke-tested on Linux. Windows and macOS bundle targets, autostart, and shortcut handling are configured in the tree and exercised by CI; they have not yet been run on those operating systems.
 
+<p align="center">
+  <img src="docs/screenshots/today.png" alt="Growlog Today view with tasks, completed work, and light, dark, and auto themes" width="900" />
+</p>
+
 ## Highlights
 
 - **Today** — a task-only view with a personal greeting, a rerollable thought of the day, priority flags, carry-forward work, drag-to-reorder tasks, and double-click editing.
@@ -20,6 +24,17 @@ Growlog is a local-first desktop workspace: a daily task manager with priorities
 - **Backups** — local ZIP backups of the database, vault, attachments, and trash, with a staged restore flow and per-backup deletion.
 - **Desktop integration** — custom titlebar, rounded transparent window frame, system tray, start-at-login, and a desktop-layer sticky-note task widget when closing or minimizing. The sticky note has pending and completed tasks, an editable display name, a pin-on-top toggle, and is hidden from the taskbar; themes can be light, dark, or automatic (light 07:00–17:00), with text-size presets (Medium is 110%).
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/calendar.png" alt="Growlog calendar with month view and completion stats" width="460" />
+  <img src="docs/screenshots/vault.png" alt="Growlog Knowledge Vault editing a Markdown note" width="460" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/quick-note.png" alt="Growlog quick note window with a Markdown editor" width="350" />
+  <img src="docs/screenshots/sticky-note.png" alt="Growlog sticky note desktop widget with pending and completed tasks" width="230" />
+</p>
+
 ## Stack
 
 - **Desktop:** Tauri 2 (Rust), Linux primary; Windows/macOS bundle configs included
@@ -29,7 +44,6 @@ Growlog is a local-first desktop workspace: a daily task manager with priorities
 - **Notes:** plain Markdown files plus local attachment files
 - **Global shortcut:** XDG Desktop Portal `GlobalShortcuts` on Linux Wayland; native plugin on Linux X11, Windows, and macOS
 - **Offline:** no runtime network dependency
-
 
 ## Build requirements (Linux)
 
@@ -107,7 +121,6 @@ Release data locations:
 | Deleted notes | `~/Growlog/.trash/` |
 
 Set `GROWLOG_VAULT_PATH` to override the vault for a run, or change it in **Settings → Markdown vault**. Growlog moves existing notes, attachments, and trash to the new folder; choose an empty target and keep a backup first.
-
 
 AppImages may need their desktop entry integrated before the portal can identify them. The `.deb` package is the recommended Linux install.
 
