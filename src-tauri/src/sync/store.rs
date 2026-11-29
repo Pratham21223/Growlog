@@ -1972,6 +1972,52 @@ mod tests {
     }
 
     #[test]
+    fn note_image_and_attachment_body_sync_to_a_second_device() {
+        let (left, mut right, left_vault, right_vault) = two_devices();
+        let note = note_service::create_note(
+            &left,
+            left_vault.path(),
+            "Image Note",
+            None,
+            Some("Before image"),
+        )
+        .expect("note");
+        let attachment = note_service::save_attachment(
+            &left,
+            left_vault.path(),
+            &note.id,
+            "diagram.png",
+            "image/png",
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZlGQAAAAASUVORK5CYII=",
+        )
+        .expect("attachment");
+        let body = format!("Before image\n\n{}", attachment.markdown);
+        note_service::save_note(
+            &left,
+            left_vault.path(),
+            &note.id,
+            "Image Note",
+            &body,
+            None,
+            true,
+        )
+        .expect("save body");
+
+        let summary = exchange(&left, left_vault.path(), "device-left", &mut right, right_vault.path());
+        eprintln!("IMAGE SYNC: {summary:?}");
+        let detail = note_service::read_note(&right, right_vault.path(), &note.id).expect("read right");
+        assert!(detail.body.contains(attachment.markdown.as_str()));
+        let image = note_service::read_note_image(
+            &right,
+            right_vault.path(),
+            &note.id,
+            &format!("../{}", attachment.file_path),
+        )
+        .expect("image should load on second device");
+        assert!(image.starts_with("data:image/png;base64,"));
+    }
+
+    #[test]
     fn concurrent_edits_converge_and_are_preserved_in_the_conflict_journal() {
         let (mut left, mut right, left_vault, right_vault) = two_devices();
         let today = crate::time::today_local();

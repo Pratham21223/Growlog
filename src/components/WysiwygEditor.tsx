@@ -95,7 +95,11 @@ const EditorInner = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>(
             [Crepe.Feature.Latex]: false,
             [Crepe.Feature.AI]: false,
             [Crepe.Feature.TopBar]: false,
-            [Crepe.Feature.ImageBlock]: Boolean(uploadRef.current),
+            // Keep the upload feature enabled and route every upload through
+            // the current React callback. Letting Milkdown fall back to its
+            // default uploader creates temporary blob: URLs that cannot be
+            // persisted or synchronized.
+            [Crepe.Feature.ImageBlock]: true,
           },
           featureConfigs: {
             [Crepe.Feature.BlockEdit]: {
@@ -105,16 +109,20 @@ const EditorInner = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>(
               text: placeholder ?? "Press / to insert blocks",
               mode: "block",
             },
-            ...(uploadRef.current
-              ? {
-                  [Crepe.Feature.ImageBlock]: {
-                    onUpload: (file: File) => uploadRef.current!(file),
-                    proxyDomURL: (url: string) =>
-                      resolveRef.current ? resolveRef.current(url) : url,
-                    onImageLoadError: () => undefined,
-                  },
+            [Crepe.Feature.ImageBlock]: {
+              onUpload: (file: File) => {
+                const upload = uploadRef.current;
+                if (!upload) {
+                  return Promise.reject(
+                    new Error("Image uploads are unavailable for this note."),
+                  );
                 }
-              : {}),
+                return upload(file);
+              },
+              proxyDomURL: (url: string) =>
+                resolveRef.current ? resolveRef.current(url) : url,
+              onImageLoadError: () => undefined,
+            },
           },
         });
 

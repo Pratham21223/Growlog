@@ -555,6 +555,7 @@ function NoteEditorPage({ id }: { id: string }) {
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(true);
   const editorRef = useRef<WysiwygEditorHandle>(null);
+  const repairingImagesRef = useRef(false);
   const latestRef = useRef({ title: "", body: "", modifiedAt, dirty, saving });
   const dirtyRef = useRef(dirty);
   const currentNoteIdRef = useRef(id);
@@ -812,6 +813,37 @@ function NoteEditorPage({ id }: { id: string }) {
     return `../${attachment.filePath}`;
   };
 
+  const repairEmbeddedImages = async (markdown: string) => {
+    const pattern = /!\[[^\]]*\]\(((?:blob:|data:image\/)[^)]+)\)/g;
+    const sources = [
+      ...new Set([...markdown.matchAll(pattern)].map((match) => match[1])),
+    ];
+    let repaired = markdown;
+    for (const [index, source] of sources.entries()) {
+      const response = await fetch(source);
+      if (!response.ok) throw new Error("The pasted image could not be read.");
+      const blob = await response.blob();
+      if (!blob.type.startsWith("image/")) {
+        throw new Error("The pasted content is not an image.");
+      }
+      const extension = (blob.type.split("/")[1] ?? "png").split("+")[0];
+      const file = new File([blob], `pasted-image-${index + 1}.${extension}`, {
+        type: blob.type,
+      });
+      const attachment = await saveAttachment({
+        noteId: id,
+        fileName: file.name,
+        mimeType: file.type,
+        dataBase64: await fileToBase64(file),
+      });
+      repaired = repaired.split(source).join(`../${attachment.filePath}`);
+    }
+    if (/(?:blob:|data:image\/)/.test(repaired)) {
+      throw new Error("Some pasted images could not be saved.");
+    }
+    return repaired;
+  };
+
   const resolveImage = async (source: string) => {
     if (
       source.startsWith("http://") ||
@@ -1044,6 +1076,31 @@ function NoteEditorPage({ id }: { id: string }) {
                 readOnly={!editing}
                 className="vault-note-editor"
                 onChange={(markdown) => {
+                  if (/(?:blob:|data:image\/)/.test(markdown)) {
+                    if (repairingImagesRef.current) return;
+                    repairingImagesRef.current = true;
+                    void repairEmbeddedImages(markdown)
+                      .then((repaired) => {
+                        setBody(repaired);
+                        loadedBodyRef.current = repaired;
+                        setDirty(true);
+                        setError(null);
+                        setEditorKey((value) => value + 1);
+                        pushToast("Pasted image saved to the vault.", "success");
+                      })
+                      .catch((cause) => {
+                        setError(errorMessage(cause));
+                        setEditorKey((value) => value + 1);
+                        pushToast(
+                          "Could not save that image. Use the image upload button instead.",
+                          "error",
+                        );
+                      })
+                      .finally(() => {
+                        repairingImagesRef.current = false;
+                      });
+                    return;
+                  }
                   setBody(markdown);
                   if (markdown !== loadedBodyRef.current) {
                     setDirty(true);
