@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -54,6 +54,7 @@ import { ScopeIcon } from "@/components/ScopeIcon";
 import { SelectMenu } from "@/components/SelectMenu";
 import { SearchSnippet } from "@/components/SearchSnippet";
 import { ImportNotesDialog } from "@/components/ImportNotesDialog";
+import { NoteFind } from "@/components/NoteFind";
 
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -219,7 +220,6 @@ function VaultListPage() {
   const [importOpen, setImportOpen] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const queryClient = useQueryClient();
-  const { pushToast } = useToast();
   const reconciled = useRef(false);
 
   useEffect(() => {
@@ -295,16 +295,11 @@ function VaultListPage() {
   const pinMutation = useNotePin();
   const targetScope =
     scopeFilter !== "all" && scopeFilter !== "unscoped" ? scopeFilter : null;
-  const createMutation = useMutation({
-    mutationFn: () =>
-      createNote({ title: "Untitled note", scopeId: targetScope }),
-    onSuccess: (note) => {
-      void queryClient.invalidateQueries({ queryKey: ["notes"] });
-      void queryClient.invalidateQueries({ queryKey: ["scopes"] });
-      navigate("vault", { note: note.id });
-    },
-    onError: (cause) => pushToast(errorMessage(cause), "error"),
-  });
+  const startNewNote = () => {
+    const next: Record<string, string> = { new: "1" };
+    if (targetScope) next.scope = targetScope;
+    navigate("vault", next);
+  };
   const openNote = (id: string) => {
     void queryClient.invalidateQueries({ queryKey: ["notes"] });
     navigate("vault", { note: id });
@@ -331,8 +326,7 @@ function VaultListPage() {
           </Button>
           <Button
             variant="primary"
-            onClick={() => createMutation.mutate()}
-            loading={createMutation.isPending}
+            onClick={startNewNote}
           >
             <FilePlus2 className="h-4 w-4" />
             New note
@@ -409,8 +403,7 @@ function VaultListPage() {
             !search ? (
               <Button
                 variant="primary"
-                onClick={() => createMutation.mutate()}
-                loading={createMutation.isPending}
+                onClick={startNewNote}
               >
                 <FilePlus2 className="h-4 w-4" />
                 Create a note
@@ -476,6 +469,110 @@ function VaultListPage() {
   );
 }
 
+function NewNotePage({ scopeId }: { scopeId: string | null }) {
+  const queryClient = useQueryClient();
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const titleRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => titleRef.current?.focus(), 40);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const mutation = useMutation({
+    mutationFn: () => createNote({ title: title.trim(), scopeId, body }),
+    onSuccess: (note) => {
+      void queryClient.invalidateQueries({ queryKey: ["notes"] });
+      void queryClient.invalidateQueries({ queryKey: ["scopes"] });
+      void queryClient.invalidateQueries({ queryKey: ["today"] });
+      navigate("vault", { note: note.id });
+    },
+    onError: (cause) => setError(errorMessage(cause)),
+  });
+
+  const create = () => {
+    if (!title.trim()) {
+      setError("Add a title first.");
+      titleRef.current?.focus();
+      return;
+    }
+    setError(null);
+    mutation.mutate();
+  };
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <header className="shrink-0 border-b border-line/70 bg-canvas">
+        <div className="mx-auto flex w-full max-w-[920px] items-center justify-between gap-3 px-6 py-3 lg:px-8">
+          <button
+            type="button"
+            onClick={() =>
+              navigate("vault", scopeId ? { scope: scopeId } : undefined)
+            }
+            className="group -ml-1.5 inline-flex w-fit items-center gap-1.5 rounded-lg px-1.5 py-1 text-xs font-medium text-muted transition hover:bg-surface-2 hover:text-ink"
+          >
+            <ArrowLeft className="h-3.5 w-3.5 transition-transform group-hover:-translate-x-0.5" />
+            Vault
+          </button>
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={create}
+            disabled={!title.trim()}
+            loading={mutation.isPending}
+            className="h-8"
+          >
+            Create note
+          </Button>
+        </div>
+      </header>
+
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto flex w-full max-w-[920px] flex-col px-6 pb-20 pt-6 lg:px-8 lg:pt-8">
+          <input
+            ref={titleRef}
+            value={title}
+            onChange={(event) => {
+              setTitle(event.target.value);
+              setError(null);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                create();
+              }
+            }}
+            maxLength={200}
+            aria-label="Note title"
+            placeholder="Note title"
+            className="w-full border-0 bg-transparent text-[36px] font-semibold leading-[1.12] tracking-[-0.035em] text-ink outline-none placeholder:text-faint sm:text-[40px]"
+          />
+          <p className="mt-1.5 text-[11px] text-faint">
+            Add a title to start. The note is created when you continue.
+          </p>
+          <hr className="mt-5 border-0 border-t border-line/70" />
+          <div className="mt-6">
+            <WysiwygEditor
+              defaultValue=""
+              resetKey="new-note"
+              className="vault-note-editor"
+              onChange={setBody}
+              placeholder="Start writing…"
+            />
+          </div>
+          {error ? (
+            <p className="mt-3 rounded-xl border border-danger/25 bg-danger/5 px-3 py-2 text-xs text-danger">
+              {error}
+            </p>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function NoteEditorPage({ id }: { id: string }) {
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
@@ -491,6 +588,10 @@ function NoteEditorPage({ id }: { id: string }) {
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState(true);
   const editorRef = useRef<WysiwygEditorHandle>(null);
+  const noteScrollRef = useRef<HTMLDivElement>(null);
+  const noteContentRef = useRef<HTMLDivElement>(null);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findSeed, setFindSeed] = useState("");
   const repairingImagesRef = useRef(false);
   const latestRef = useRef({ title: "", body: "", modifiedAt, dirty, saving });
   const dirtyRef = useRef(dirty);
@@ -514,6 +615,41 @@ function NoteEditorPage({ id }: { id: string }) {
   useEffect(() => {
     setEditing(true);
   }, [id]);
+
+  useEffect(() => {
+    setFindOpen(false);
+    setFindSeed("");
+  }, [id]);
+
+  const openFind = useCallback(() => {
+    let selected = "";
+    const selection = window.getSelection();
+    if (
+      selection &&
+      selection.rangeCount > 0 &&
+      noteContentRef.current?.contains(selection.anchorNode)
+    ) {
+      selected = selection.toString().replace(/\s+/g, " ").trim();
+    }
+    setFindSeed(selected.slice(0, 200));
+    setFindOpen(true);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        findOpen ||
+        !(event.ctrlKey || event.metaKey) ||
+        event.key.toLowerCase() !== "f"
+      ) {
+        return;
+      }
+      event.preventDefault();
+      openFind();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [findOpen, openFind]);
 
   useEffect(() => {
     localStorage.setItem("growlog-last-note", id);
@@ -834,6 +970,16 @@ function NoteEditorPage({ id }: { id: string }) {
             Vault
           </button>
           <div className="flex items-center gap-1.5">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={openFind}
+              aria-label="Find in note"
+              title="Find in note (Ctrl+F)"
+              className="h-8 w-8 px-0"
+            >
+              <Search className="h-3.5 w-3.5" />
+            </Button>
             {!isMobile ? (
               <Button
                 variant="ghost"
@@ -897,7 +1043,7 @@ function NoteEditorPage({ id }: { id: string }) {
         </div>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={noteScrollRef} className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto flex w-full max-w-[920px] flex-col px-4 pb-20 pt-4 sm:px-6 lg:px-8 lg:pt-5">
           {conflict ? (
             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-warning/30 bg-warning/5 px-3 py-2 text-xs text-warning">
@@ -1008,7 +1154,7 @@ function NoteEditorPage({ id }: { id: string }) {
 
           <hr className="mt-5 border-0 border-t border-line/70" />
 
-          <div className="mt-6">
+          <div ref={noteContentRef} className="mt-6">
             <WysiwygEditor
                 ref={editorRef}
                 defaultValue={body}
@@ -1085,6 +1231,16 @@ function NoteEditorPage({ id }: { id: string }) {
           recoverable through the filesystem.
         </p>
       </Dialog>
+      <NoteFind
+        open={findOpen}
+        onClose={() => {
+          setFindOpen(false);
+          editorRef.current?.focus();
+        }}
+        scrollRef={noteScrollRef}
+        contentRef={noteContentRef}
+        seedQuery={findSeed}
+      />
     </div>
   );
 }
@@ -1132,14 +1288,17 @@ let vaultResumeHandled = false;
 export function VaultPage() {
   const { query } = useHashRoute();
   const noteId = query.get("note");
+  const isNew = query.get("new") === "1";
 
   useEffect(() => {
     if (vaultResumeHandled) return;
     vaultResumeHandled = true;
-    if (noteId || query.get("scope")) return;
+    if (noteId || isNew || query.get("scope")) return;
     const lastNote = localStorage.getItem("growlog-last-note");
     if (lastNote) navigate("vault", { note: lastNote });
-  }, [noteId, query]);
+  }, [isNew, noteId, query]);
 
-  return noteId ? <NoteEditorPage id={noteId} /> : <VaultListPage />;
+  if (noteId) return <NoteEditorPage id={noteId} />;
+  if (isNew) return <NewNotePage scopeId={query.get("scope")} />;
+  return <VaultListPage />;
 }
