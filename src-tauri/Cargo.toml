@@ -1,6 +1,6 @@
 [package]
 name = "growlog"
-version = "0.1.2"
+version = "0.1.3"
 description = "Local-first daily tasks, activity streaks, and a Markdown Vault"
 authors = ["Prath"]
 edition = "2024"
