@@ -18,6 +18,8 @@ export interface Scope {
   icon: string;
   createdAt: string;
   updatedAt: string;
+  archived: boolean;
+  archivedAt: string | null;
   taskCount: number;
   noteCount: number;
 }
@@ -269,8 +271,12 @@ export function hideCaptureWindow() {
   return invoke<void>("hide_capture");
 }
 
-export function listScopes() {
-  return invoke<Scope[]>("list_scopes");
+export function listScopes(includeArchived = false) {
+  return invoke<Scope[]>("list_scopes", { includeArchived });
+}
+
+export function archiveScope(id: string, archived: boolean) {
+  return invoke<Scope>("archive_scope", { id, archived });
 }
 
 export function createScope(input: ScopeInput) {
@@ -419,6 +425,13 @@ export function importMarkdownFolder(path: string) {
 
 export function importMarkdownZipScope(path: string) {
   return invoke<FolderImportResult>("import_markdown_zip_scope", { path });
+}
+
+export function importMarkdownZipScopeData(input: {
+  fileName: string;
+  dataBase64: string;
+}) {
+  return invoke<FolderImportResult>("import_markdown_zip_scope_data", input);
 }
 
 export function importMarkdownZip(input: {

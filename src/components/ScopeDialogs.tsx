@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, Trash2 } from "lucide-react";
+import { Archive, Check, Trash2 } from "lucide-react";
 import {
+  archiveScope,
   createScope,
   deleteScope,
   updateScope,
@@ -359,6 +360,89 @@ export function DeleteScopeDialog({
           </Field>
         ) : null}
 
+        {error ? (
+          <p className="rounded-xl border border-danger/25 bg-danger/5 px-3 py-2 text-xs text-danger">
+            {error}
+          </p>
+        ) : null}
+      </div>
+    </Dialog>
+  );
+}
+
+export function ArchiveScopeDialog({
+  open,
+  onClose,
+  scope,
+  onArchived,
+}: {
+  open: boolean;
+  onClose: () => void;
+  scope: Scope | null;
+  onArchived?: (scope: Scope) => void;
+}) {
+  const [error, setError] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  const { pushToast } = useToast();
+
+  useEffect(() => {
+    if (open) setError(null);
+  }, [open, scope?.id]);
+
+  const mutation = useMutation({
+    mutationFn: async () => {
+      if (!scope) return null;
+      return archiveScope(scope.id, true);
+    },
+    onSuccess: (archived) => {
+      if (!archived) return;
+      void queryClient.invalidateQueries({ queryKey: ["scopes"] });
+      void queryClient.invalidateQueries({ queryKey: ["notes"] });
+      void queryClient.invalidateQueries({ queryKey: ["today"] });
+      void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      pushToast(
+        "Scope archived. Its notes were archived too.",
+        "success",
+      );
+      onArchived?.(archived);
+      onClose();
+    },
+    onError: (cause) => {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    },
+  });
+
+  if (!scope) return null;
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title={`Archive “${scope.name}”?`}
+      description="The scope will be hidden from the default scope list, and all of its notes will be archived."
+      footer={
+        <>
+          <Button variant="ghost" type="button" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            variant="secondary"
+            type="button"
+            loading={mutation.isPending}
+            onClick={() => mutation.mutate()}
+          >
+            <Archive className="h-3.5 w-3.5" />
+            Archive scope
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <div className="rounded-xl border border-line bg-canvas px-3 py-2.5 text-xs leading-5 text-muted">
+          {scope.noteCount > 0
+            ? "Its notes will be archived with this scope. You can show archived items from the Scopes screen."
+            : "This scope has no notes yet. You can show archived scopes from the Scopes screen."}
+        </div>
         {error ? (
           <p className="rounded-xl border border-danger/25 bg-danger/5 px-3 py-2 text-xs text-danger">
             {error}

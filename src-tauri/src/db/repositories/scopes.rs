@@ -15,13 +15,15 @@ pub struct Scope {
     pub icon: String,
     pub created_at: String,
     pub updated_at: String,
+    pub archived: bool,
+    pub archived_at: Option<String>,
     pub task_count: i64,
     pub note_count: i64,
 }
 
 const SELECT_SCOPE: &str = "
     SELECT s.id, s.name, s.slug, s.description, s.color, s.icon,
-           s.created_at, s.updated_at,
+           s.created_at, s.updated_at, s.archived, s.archived_at,
            (SELECT COUNT(*) FROM tasks t WHERE t.scope_id = s.id) AS task_count,
            (SELECT COUNT(*) FROM notes n WHERE n.scope_id = s.id AND n.state != 'missing') AS note_count
     FROM scopes s
@@ -37,14 +39,21 @@ fn map_scope(row: &rusqlite::Row<'_>) -> rusqlite::Result<Scope> {
         icon: row.get(5)?,
         created_at: row.get(6)?,
         updated_at: row.get(7)?,
-        task_count: row.get(8)?,
-        note_count: row.get(9)?,
+        archived: row.get::<_, i64>(8)? != 0,
+        archived_at: row.get(9)?,
+        task_count: row.get(10)?,
+        note_count: row.get(11)?,
     })
 }
 
-pub fn list(connection: &Connection) -> Result<Vec<Scope>, AppError> {
+pub fn list(connection: &Connection, include_archived: bool) -> Result<Vec<Scope>, AppError> {
+    let filter = if include_archived {
+        ""
+    } else {
+        " WHERE s.archived = 0"
+    };
     let mut statement = connection.prepare(&format!(
-        "{SELECT_SCOPE} ORDER BY s.name COLLATE NOCASE ASC"
+        "{SELECT_SCOPE}{filter} ORDER BY s.name COLLATE NOCASE ASC"
     ))?;
     let rows = statement.query_map([], map_scope)?;
     let mut scopes = Vec::new();
@@ -138,6 +147,22 @@ pub fn delete(connection: &Connection, id: &str) -> Result<(), AppError> {
     Ok(())
 }
 
+pub fn set_archived(connection: &Connection, id: &str, archived: bool) -> Result<Scope, AppError> {
+    let updated_at = now_utc();
+    let archived_at = archived.then(|| updated_at.clone());
+    let changed = connection.execute(
+        "UPDATE scopes
+         SET archived = ?1, archived_at = ?2, updated_at = ?3
+         WHERE id = ?4",
+        params![archived as i64, archived_at, updated_at, id],
+    )?;
+    if changed == 0 {
+        return Err(AppError::new("not_found", "Scope not found."));
+    }
+    find_by_id(connection, id)?
+        .ok_or_else(|| AppError::new("not_found", "Scope not found after archive update."))
+}
+
 pub fn reassign_tasks(
     connection: &Connection,
     scope_id: &str,
@@ -189,6 +214,8 @@ mod tests {
             icon: "folder".to_string(),
             created_at: now.clone(),
             updated_at: now,
+            archived: false,
+            archived_at: None,
             task_count: 0,
             note_count: 0,
         }
@@ -199,7 +226,7 @@ mod tests {
         let connection = connection();
         insert(&connection, &scope("s1", "CP", "cp")).expect("insert");
 
-        let scopes = list(&connection).expect("list");
+        let scopes = list(&connection, false).expect("list");
         assert_eq!(scopes.len(), 1);
         assert_eq!(scopes[0].name, "CP");
 
@@ -216,7 +243,7 @@ mod tests {
         assert_eq!(updated.slug, "cp");
 
         delete(&connection, "s1").expect("delete");
-        assert!(list(&connection).expect("list").is_empty());
+        assert!(list(&connection, false).expect("list").is_empty());
     }
 
     #[test]

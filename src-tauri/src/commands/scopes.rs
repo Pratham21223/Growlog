@@ -6,12 +6,15 @@ use crate::services::scopes::{self, ScopeExportInfo, ScopeInput};
 use crate::state::AppState;
 
 #[tauri::command]
-pub fn list_scopes(state: State<'_, AppState>) -> Result<Vec<Scope>, AppError> {
+pub fn list_scopes(
+    state: State<'_, AppState>,
+    include_archived: Option<bool>,
+) -> Result<Vec<Scope>, AppError> {
     let connection = state
         .db
         .lock()
         .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
-    scopes::list(&connection)
+    scopes::list(&connection, include_archived.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -36,6 +39,24 @@ pub fn export_scope_zip(
         .map_err(|_| AppError::new("vault_lock", "The vault path lock is poisoned."))?
         .clone();
     scopes::export_zip(&connection, &vault_path, &scope_id, &directory)
+}
+
+#[tauri::command]
+pub fn archive_scope(
+    state: State<'_, AppState>,
+    id: String,
+    archived: bool,
+) -> Result<Scope, AppError> {
+    let connection = state
+        .db
+        .lock()
+        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+    let vault_path = state
+        .vault_path
+        .read()
+        .map_err(|_| AppError::new("vault_lock", "The vault path lock is poisoned."))?
+        .clone();
+    scopes::archive(&connection, &vault_path, &id, archived)
 }
 
 #[tauri::command]

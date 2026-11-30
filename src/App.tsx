@@ -42,6 +42,7 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { SearchPalette } from "@/components/SearchPalette";
 import { NamePrompt } from "@/components/NamePrompt";
 import { WindowBar } from "@/components/WindowBar";
+import { MobileScrollRail } from "@/components/MobileScrollRail";
 import { isMobile } from "@/lib/platform";
 
 const CalendarPage = lazy(() =>
@@ -286,6 +287,7 @@ function Shell() {
   const closeSearch = useCallback(() => setSearchOpen(false), []);
   const { pushToast } = useToast();
   const tipShown = useRef(false);
+  const mainScrollRef = useRef<HTMLElement>(null);
   const saveName = useCallback((value: string) => {
     const trimmed = value.trim();
     localStorage.setItem(NAME_KEY, trimmed);
@@ -602,7 +604,8 @@ function Shell() {
             </button>
           ) : null}
           <main
-            className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden"
+            ref={mainScrollRef}
+            className="mobile-scroll-area min-w-0 flex-1 overflow-y-auto overflow-x-hidden"
             style={{ paddingBottom: isMobile ? "env(safe-area-inset-bottom)" : undefined }}
           >
             <Suspense
@@ -618,6 +621,7 @@ function Shell() {
         </div>
       </div>
       <SearchPalette open={searchOpen} onClose={closeSearch} />
+      <MobileScrollRail scrollRef={mainScrollRef} />
       <NamePrompt open={!name} onSave={saveName} />
     </div>
   );

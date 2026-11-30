@@ -421,19 +421,6 @@ pub async fn run_client(app: AppHandle, mut stop: watch::Receiver<bool>) {
             }
         }
 
-        if mobile {
-            controller.update_status(|status| {
-                status.enabled = true;
-                status.role = "client".to_string();
-                status.state = "offline".to_string();
-                status.message = "Looking for Growlog devices on your Wi-Fi network…".to_string();
-                status.address = None;
-                status.port = None;
-                status.peer_name = None;
-            });
-            controller.emit_status(&app);
-        }
-
         let discovery = tokio::task::spawn_blocking(|| discover(Duration::from_secs(2))).await;
         let mut servers = match discovery {
             Ok(Ok(servers)) => servers,

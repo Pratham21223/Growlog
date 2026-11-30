@@ -260,32 +260,18 @@ pub fn run() {
             {
                 commands::windows::ensure_sticky_kwin_rule(app.handle());
 
-                let tray_ready = match setup_tray(app.handle()) {
-                    Ok(()) => true,
-                    Err(error) => {
-                        tracing::warn!("system tray unavailable: {error}");
-                        false
-                    }
-                };
+                if let Err(error) = setup_tray(app.handle()) {
+                    tracing::warn!("system tray unavailable: {error}");
+                }
 
-                // The main window starts hidden. Growlog launches as a desktop
-                // sticky note; users open the full app from the tray, hotkey, or
-                // the sticky note itself.
+                // Growlog always launches as a desktop sticky note. The full
+                // app stays hidden until the user opens it from the sticky
+                // note, tray, or a global shortcut.
                 if let Some(main) = app.get_webview_window("main") {
                     let _ = main.hide();
                 }
                 if let Err(error) = commands::windows::show_sticky_window(app.handle(), false) {
                     tracing::warn!("could not show sticky note on startup: {error}");
-                    if let Some(main) = app.get_webview_window("main") {
-                        let _ = main.show();
-                        let _ = main.set_focus();
-                    }
-                } else if !tray_ready {
-                    // Without a tray the sticky note has no quit or restore path;
-                    // keep the main window reachable.
-                    if let Some(main) = app.get_webview_window("main") {
-                        let _ = main.show();
-                    }
                 }
             }
 
@@ -318,6 +304,7 @@ pub fn run() {
             commands::open::take_pending_open_note,
             commands::open::import_markdown_folder,
             commands::open::import_markdown_zip_scope,
+            commands::open::import_markdown_zip_scope_data,
             commands::open::import_markdown_zip,
             commands::windows::show_capture,
             commands::windows::hide_capture,
@@ -327,6 +314,7 @@ pub fn run() {
             commands::windows::get_sticky_pinned,
             commands::windows::set_sticky_pinned,
             commands::scopes::list_scopes,
+            commands::scopes::archive_scope,
             commands::scopes::export_scope_zip,
             commands::scopes::create_scope,
             commands::scopes::update_scope,

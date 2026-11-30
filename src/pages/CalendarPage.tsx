@@ -178,7 +178,10 @@ export function CalendarPage() {
   const [deleting, setDeleting] = useState<Task | null>(null);
   const composerRef = useRef<HTMLInputElement>(null);
 
-  const scopesQuery = useQuery({ queryKey: ["scopes"], queryFn: listScopes });
+  const scopesQuery = useQuery({
+    queryKey: ["scopes"],
+    queryFn: () => listScopes(),
+  });
   const { toggle, add, reorder } = useTaskMutations();
 
   const weekStart = startOfWeek(selectedDate);

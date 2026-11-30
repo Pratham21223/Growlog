@@ -415,7 +415,10 @@ function StopRuleDialog({
 
 export function RecurringPage() {
   const query = useQuery({ queryKey: ["recurrence"], queryFn: listRecurrenceRules });
-  const scopes = useQuery({ queryKey: ["scopes"], queryFn: listScopes });
+  const scopes = useQuery({
+    queryKey: ["scopes"],
+    queryFn: () => listScopes(),
+  });
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<RecurrenceRule | null>(null);
   const [stopping, setStopping] = useState<RecurrenceRule | null>(null);

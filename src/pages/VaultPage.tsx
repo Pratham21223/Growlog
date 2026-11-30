@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   Archive,
+  ArchiveRestore,
   ArrowLeft,
   Download,
   FilePlus2,
@@ -19,6 +20,7 @@ import {
 } from "lucide-react";
 import {
   archiveNote,
+  archiveScope,
   createNote,
   deleteNote,
   downloadNoteMarkdown,
@@ -32,6 +34,7 @@ import {
   saveAttachment,
   saveNote,
   type NoteSummary,
+  type Scope,
 } from "@/lib/api";
 import { navigate, useHashRoute } from "@/lib/router";
 import { isMobile } from "@/lib/platform";
@@ -55,6 +58,7 @@ import { SelectMenu } from "@/components/SelectMenu";
 import { SearchSnippet } from "@/components/SearchSnippet";
 import { ImportNotesDialog } from "@/components/ImportNotesDialog";
 import { NoteFind } from "@/components/NoteFind";
+import { ArchiveScopeDialog } from "@/components/ScopeDialogs";
 
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -191,9 +195,7 @@ function NoteRow({
         title={note.pinned ? "Unpin note" : "Pin note"}
         className={cn(
           "mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-faint transition hover:bg-surface-2 hover:text-ink",
-          note.pinned
-            ? "text-accent-strong opacity-100"
-            : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
+          note.pinned && "text-accent-strong",
         )}
       >
         <Pin
@@ -244,8 +246,12 @@ function VaultListPage() {
   const [scopeFilter, setScopeFilter] = useState(query.get("scope") ?? "all");
   const [includeArchived, setIncludeArchived] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [archiveScopeTarget, setArchiveScopeTarget] = useState<Scope | null>(
+    null,
+  );
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const queryClient = useQueryClient();
+  const { pushToast } = useToast();
   const reconciled = useRef(false);
 
   useEffect(() => {
@@ -266,7 +272,10 @@ function VaultListPage() {
       .catch((cause) => setSyncMessage(errorMessage(cause)));
   }, [queryClient]);
 
-  const scopesQuery = useQuery({ queryKey: ["scopes"], queryFn: listScopes });
+  const scopesQuery = useQuery({
+    queryKey: ["scopes", includeArchived],
+    queryFn: () => listScopes(includeArchived),
+  });
   const notesQuery = useQuery({
     queryKey: [
       "notes",
@@ -336,6 +345,17 @@ function VaultListPage() {
   const pin = (note: NoteSummary) =>
     pinMutation.mutate({ id: note.id, pinned: !note.pinned });
   const scopes = scopesQuery.data ?? [];
+  const selectedScope =
+    scopes.find((scope) => scope.id === targetScope) ?? null;
+  const unarchiveScopeMutation = useMutation({
+    mutationFn: (scope: Scope) => archiveScope(scope.id, false),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["scopes"] });
+      void queryClient.invalidateQueries({ queryKey: ["notes"] });
+      pushToast("Scope unarchived.", "success");
+    },
+    onError: (cause) => pushToast(errorMessage(cause), "error"),
+  });
 
   return (
     <div className="mx-auto flex w-full max-w-[1080px] flex-col gap-5 px-4 py-5 sm:px-6 sm:py-7 lg:px-10 lg:py-9">
@@ -349,6 +369,28 @@ function VaultListPage() {
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {selectedScope ? (
+            <Button
+              variant="secondary"
+              onClick={() =>
+                selectedScope.archived
+                  ? unarchiveScopeMutation.mutate(selectedScope)
+                  : setArchiveScopeTarget(selectedScope)
+              }
+              loading={
+                selectedScope.archived &&
+                unarchiveScopeMutation.isPending &&
+                unarchiveScopeMutation.variables?.id === selectedScope.id
+              }
+            >
+              {selectedScope.archived ? (
+                <ArchiveRestore className="h-4 w-4" />
+              ) : (
+                <Archive className="h-4 w-4" />
+              )}
+              {selectedScope.archived ? "Unarchive scope" : "Archive scope"}
+            </Button>
+          ) : null}
           <Button variant="secondary" onClick={() => setImportOpen(true)}>
             <Upload className="h-4 w-4" />
             Import
@@ -494,6 +536,15 @@ function VaultListPage() {
         scopes={scopes}
         defaultScope={scopeFilter}
       />
+      <ArchiveScopeDialog
+        open={Boolean(archiveScopeTarget)}
+        onClose={() => setArchiveScopeTarget(null)}
+        scope={archiveScopeTarget}
+        onArchived={() => {
+          setScopeFilter("all");
+          navigate("vault");
+        }}
+      />
     </div>
   );
 }
@@ -504,6 +555,10 @@ function NewNotePage({ scopeId }: { scopeId: string | null }) {
   const [body, setBody] = useState("");
   const [error, setError] = useState<string | null>(null);
   const titleRef = useRef<HTMLInputElement>(null);
+  const draftRef = useRef({ title: "", body: "" });
+  const creatingRef = useRef(false);
+  const leavingRef = useRef(false);
+  draftRef.current = { title, body };
 
   useEffect(() => {
     const timer = window.setTimeout(() => titleRef.current?.focus(), 40);
@@ -511,25 +566,36 @@ function NewNotePage({ scopeId }: { scopeId: string | null }) {
   }, []);
 
   const mutation = useMutation({
-    mutationFn: () => createNote({ title: title.trim(), scopeId, body }),
+    mutationFn: (draft: { title: string; body: string }) =>
+      createNote({ title: draft.title.trim(), scopeId, body: draft.body }),
     onSuccess: (note) => {
       void queryClient.invalidateQueries({ queryKey: ["notes"] });
       void queryClient.invalidateQueries({ queryKey: ["scopes"] });
       void queryClient.invalidateQueries({ queryKey: ["today"] });
-      navigate("vault", { note: note.id });
+      if (!leavingRef.current) {
+        navigate("vault", { note: note.id });
+      }
     },
-    onError: (cause) => setError(errorMessage(cause)),
+    onError: (cause) => {
+      creatingRef.current = false;
+      setError(errorMessage(cause));
+    },
   });
 
-  const create = () => {
-    if (!title.trim()) {
-      setError("Add a title first.");
-      titleRef.current?.focus();
-      return;
-    }
+  const saveDraft = useCallback(() => {
+    if (creatingRef.current) return;
+    const draft = draftRef.current;
+    if (!draft.title.trim()) return;
+    creatingRef.current = true;
     setError(null);
-    mutation.mutate();
-  };
+    mutation.mutate(draft);
+  }, [mutation.mutate]);
+
+  useEffect(() => {
+    if (!title.trim()) return;
+    const timer = window.setTimeout(saveDraft, 700);
+    return () => window.clearTimeout(timer);
+  }, [body, saveDraft, title]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -537,24 +603,16 @@ function NewNotePage({ scopeId }: { scopeId: string | null }) {
         <div className="mx-auto flex w-full max-w-[920px] items-center justify-between gap-3 px-6 py-3 lg:px-8">
           <button
             type="button"
-            onClick={() =>
-              navigate("vault", scopeId ? { scope: scopeId } : undefined)
-            }
+            onClick={() => {
+              leavingRef.current = true;
+              if (title.trim()) saveDraft();
+              navigate("vault", scopeId ? { scope: scopeId } : undefined);
+            }}
             className="group -ml-1.5 inline-flex w-fit items-center gap-1.5 rounded-lg px-1.5 py-1 text-xs font-medium text-muted transition hover:bg-surface-2 hover:text-ink"
           >
             <ArrowLeft className="h-3.5 w-3.5 transition-transform group-hover:-translate-x-0.5" />
             Vault
           </button>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={create}
-            disabled={!title.trim()}
-            loading={mutation.isPending}
-            className="h-8"
-          >
-            Create note
-          </Button>
         </div>
       </header>
 
@@ -570,7 +628,6 @@ function NewNotePage({ scopeId }: { scopeId: string | null }) {
             onKeyDown={(event) => {
               if (event.key === "Enter") {
                 event.preventDefault();
-                create();
               }
             }}
             maxLength={200}
@@ -578,9 +635,6 @@ function NewNotePage({ scopeId }: { scopeId: string | null }) {
             placeholder="Note title"
             className="w-full border-0 bg-transparent text-[36px] font-semibold leading-[1.12] tracking-[-0.035em] text-ink outline-none placeholder:text-faint sm:text-[40px]"
           />
-          <p className="mt-1.5 text-[11px] text-faint">
-            Add a title to start. The note is created when you continue.
-          </p>
           <hr className="mt-5 border-0 border-t border-line/70" />
           <div className="mt-6">
             <WysiwygEditor
@@ -638,7 +692,10 @@ function NoteEditorPage({
     queryKey: ["notes", "detail", id],
     queryFn: () => readNote(id),
   });
-  const scopesQuery = useQuery({ queryKey: ["scopes"], queryFn: listScopes });
+  const scopesQuery = useQuery({
+    queryKey: ["scopes"],
+    queryFn: () => listScopes(),
+  });
   const pinMutation = useNotePin();
 
   const downloadMutation = useMutation({

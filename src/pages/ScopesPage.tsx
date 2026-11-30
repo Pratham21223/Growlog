@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
+  Archive,
+  ArchiveRestore,
   ArrowRight,
   ChevronDown,
   Download,
@@ -16,30 +18,53 @@ import {
   Upload,
 } from "lucide-react";
 import {
+  archiveScope,
   exportScopeZip,
   importMarkdownFolder,
   importMarkdownZipScope,
+  importMarkdownZipScopeData,
   listScopes,
   type Scope,
 } from "@/lib/api";
+import { isMobile } from "@/lib/platform";
 import { navigate } from "@/lib/router";
 import { cn, errorMessage } from "@/lib/utils";
 import { useToast } from "@/lib/toast";
 import { Badge, Button, EmptyState, Spinner } from "@/components/ui";
 import { ScopeIcon } from "@/components/ScopeIcon";
 import {
+  ArchiveScopeDialog,
   DeleteScopeDialog,
   ScopeFormDialog,
 } from "@/components/ScopeDialogs";
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () =>
+      reject(reader.error ?? new Error("Could not read that file."));
+    reader.onload = () => {
+      const result = reader.result;
+      if (typeof result !== "string") {
+        reject(new Error("Could not read that file."));
+        return;
+      }
+      resolve(result.slice(result.indexOf(",") + 1));
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 function ImportMenu({
   onFolder,
   onZip,
   loading,
+  allowFolder,
 }: {
   onFolder: () => void;
   onZip: () => void;
   loading: boolean;
+  allowFolder: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -80,27 +105,29 @@ function ImportMenu({
       {open ? (
         <div
           role="menu"
-          className="absolute right-0 z-30 mt-1 w-64 overflow-hidden rounded-xl border border-line bg-surface p-1 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.55)]"
+          className="absolute left-0 z-30 mt-1 w-64 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-line bg-surface p-1 shadow-[0_18px_50px_-12px_rgba(0,0,0,0.55)]"
         >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setOpen(false);
-              onFolder();
-            }}
-            className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition hover:bg-surface-2 focus:bg-surface-2 focus:outline-none"
-          >
-            <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-muted">
-              <FolderOpen className="h-3.5 w-3.5" />
-            </span>
-            <span className="min-w-0">
-              <span className="block text-[12px] font-medium text-ink">Folder</span>
-              <span className="mt-0.5 block text-[10px] leading-4 text-faint">
-                Create a scope from a folder of Markdown notes.
+          {allowFolder ? (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onFolder();
+              }}
+              className="flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition hover:bg-surface-2 focus:bg-surface-2 focus:outline-none"
+            >
+              <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-muted">
+                <FolderOpen className="h-3.5 w-3.5" />
               </span>
-            </span>
-          </button>
+              <span className="min-w-0">
+                <span className="block text-[12px] font-medium text-ink">Folder</span>
+                <span className="mt-0.5 block text-[10px] leading-4 text-faint">
+                  Create a scope from a folder of Markdown notes.
+                </span>
+              </span>
+            </button>
+          ) : null}
           <button
             type="button"
             role="menuitem"
@@ -134,14 +161,18 @@ function ScopeCard({
   onEdit,
   onDelete,
   onDownload,
+  onArchive,
   downloading,
+  archiving,
 }: {
   scope: Scope;
   onOpen: () => void;
   onEdit: () => void;
   onDelete: () => void;
   onDownload: () => void;
+  onArchive: () => void;
   downloading: boolean;
+  archiving: boolean;
 }) {
   return (
     <article
@@ -155,12 +186,18 @@ function ScopeCard({
           onOpen();
         }
       }}
-      className="group relative flex cursor-pointer flex-col rounded-2xl border border-line bg-surface p-4 shadow-[0_14px_40px_-34px_rgba(0,0,0,0.5)] transition hover:border-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+      className={cn(
+        "group relative flex cursor-pointer flex-col rounded-2xl border border-line bg-surface p-4 shadow-[0_14px_40px_-34px_rgba(0,0,0,0.5)] transition hover:border-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40",
+        scope.archived && "opacity-75",
+      )}
     >
       <div className="flex items-start gap-3">
         <ScopeIcon icon={scope.icon} color={scope.color} size="lg" />
         <div className="min-w-0 flex-1">
-          <h3 className="truncate text-sm font-semibold text-ink">{scope.name}</h3>
+          <div className="flex items-center gap-2">
+            <h3 className="truncate text-sm font-semibold text-ink">{scope.name}</h3>
+            {scope.archived ? <Badge>Archived</Badge> : null}
+          </div>
           <p className="mt-0.5 text-[10px] text-faint">
             {scope.taskCount} tasks · {scope.noteCount} notes
           </p>
@@ -183,7 +220,30 @@ function ScopeCard({
               <Download className="h-3.5 w-3.5" />
             )}
           </button>
-          <div className="flex items-center gap-1 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onArchive();
+              }}
+              disabled={archiving}
+              aria-label={
+                scope.archived
+                  ? `Unarchive ${scope.name}`
+                  : `Archive ${scope.name}`
+              }
+              title={scope.archived ? "Unarchive scope" : "Archive scope"}
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-faint transition hover:bg-surface-2 hover:text-ink disabled:cursor-wait disabled:opacity-60"
+            >
+              {archiving ? (
+                <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
+              ) : scope.archived ? (
+                <ArchiveRestore className="h-3.5 w-3.5" />
+              ) : (
+                <Archive className="h-3.5 w-3.5" />
+              )}
+            </button>
             <button
               type="button"
               onClick={(event) => {
@@ -224,18 +284,38 @@ function ScopeCard({
 }
 
 export function ScopesPage() {
-  const query = useQuery({ queryKey: ["scopes"], queryFn: listScopes });
+  const [showArchived, setShowArchived] = useState(false);
+  const query = useQuery({
+    queryKey: ["scopes", showArchived],
+    queryFn: () => listScopes(showArchived),
+  });
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Scope | null>(null);
   const [deleting, setDeleting] = useState<Scope | null>(null);
+  const [archiveTarget, setArchiveTarget] = useState<Scope | null>(null);
 
+  const zipInputRef = useRef<HTMLInputElement>(null);
   const importMutation = useMutation({
-    mutationFn: ({ kind, path }: { kind: "folder" | "zip"; path: string }) =>
-      kind === "folder"
-        ? importMarkdownFolder(path)
-        : importMarkdownZipScope(path),
+    mutationFn: ({
+      kind,
+      path,
+      fileName,
+      dataBase64,
+    }: {
+      kind: "folder" | "zip" | "zip-data";
+      path?: string;
+      fileName?: string;
+      dataBase64?: string;
+    }) => {
+      if (kind === "folder") return importMarkdownFolder(path ?? "");
+      if (kind === "zip") return importMarkdownZipScope(path ?? "");
+      return importMarkdownZipScopeData({
+        fileName: fileName ?? "notes.zip",
+        dataBase64: dataBase64 ?? "",
+      });
+    },
     onSuccess: ({ scope, imported, skipped }) => {
       void queryClient.invalidateQueries({ queryKey: ["scopes"] });
       void queryClient.invalidateQueries({ queryKey: ["notes"] });
@@ -261,6 +341,17 @@ export function ScopesPage() {
     onError: (cause) => pushToast(errorMessage(cause), "error"),
   });
 
+  const unarchiveMutation = useMutation({
+    mutationFn: (scope: Scope) => archiveScope(scope.id, false),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["scopes"] });
+      void queryClient.invalidateQueries({ queryKey: ["notes"] });
+      void queryClient.invalidateQueries({ queryKey: ["today"] });
+      pushToast("Scope unarchived.", "success");
+    },
+    onError: (cause) => pushToast(errorMessage(cause), "error"),
+  });
+
   const chooseFolder = async () => {
     try {
       const selected = await open({
@@ -277,6 +368,10 @@ export function ScopesPage() {
   };
 
   const chooseZip = async () => {
+    if (isMobile) {
+      zipInputRef.current?.click();
+      return;
+    }
     try {
       const selected = await open({
         directory: false,
@@ -287,6 +382,19 @@ export function ScopesPage() {
       if (typeof selected === "string") {
         importMutation.mutate({ kind: "zip", path: selected });
       }
+    } catch (cause) {
+      pushToast(errorMessage(cause), "error");
+    }
+  };
+
+  const chooseZipFile = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      importMutation.mutate({
+        kind: "zip-data",
+        fileName: file.name,
+        dataBase64: await fileToBase64(file),
+      });
     } catch (cause) {
       pushToast(errorMessage(cause), "error");
     }
@@ -313,10 +421,18 @@ export function ScopesPage() {
           </h1>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="secondary"
+            onClick={() => setShowArchived((value) => !value)}
+          >
+            <Archive className="h-4 w-4" />
+            {showArchived ? "Hide archived" : "Show archived"}
+          </Button>
           <ImportMenu
             onFolder={() => void chooseFolder()}
             onZip={() => void chooseZip()}
             loading={importMutation.isPending}
+            allowFolder={!isMobile}
           />
           <Button variant="primary" onClick={openCreate}>
             <Plus className="h-4 w-4" />
@@ -343,9 +459,18 @@ export function ScopesPage() {
               onEdit={() => openEdit(scope)}
               onDelete={() => setDeleting(scope)}
               onDownload={() => exportMutation.mutate(scope)}
+              onArchive={() =>
+                scope.archived
+                  ? unarchiveMutation.mutate(scope)
+                  : setArchiveTarget(scope)
+              }
               downloading={
                 exportMutation.isPending &&
                 exportMutation.variables?.id === scope.id
+              }
+              archiving={
+                unarchiveMutation.isPending &&
+                unarchiveMutation.variables?.id === scope.id
               }
             />
           ))}
@@ -374,10 +499,27 @@ export function ScopesPage() {
         />
       )}
 
+      <input
+        ref={zipInputRef}
+        type="file"
+        accept=".zip,application/zip,application/x-zip-compressed"
+        className="hidden"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          void chooseZipFile(file);
+        }}
+      />
+
       <ScopeFormDialog
         open={formOpen}
         onClose={() => setFormOpen(false)}
         scope={editing}
+      />
+      <ArchiveScopeDialog
+        open={Boolean(archiveTarget)}
+        onClose={() => setArchiveTarget(null)}
+        scope={archiveTarget}
       />
       <DeleteScopeDialog
         open={Boolean(deleting)}

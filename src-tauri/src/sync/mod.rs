@@ -167,7 +167,7 @@ pub fn lan_sync_enabled(connection: &rusqlite::Connection) -> bool {
         .ok()
         .flatten()
         .map(|value| value != "0" && value != "false")
-        .unwrap_or(true)
+        .unwrap_or(false)
 }
 
 pub fn set_lan_sync_enabled(app: &AppHandle, enabled: bool) -> Result<SyncStatus, AppError> {

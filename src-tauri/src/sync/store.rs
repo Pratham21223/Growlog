@@ -97,7 +97,9 @@ pub fn backfill(connection: &mut Connection) -> Result<usize, AppError> {
                 'scope', s.id, 1, 0, 0,
                 json_object('id', s.id, 'name', s.name, 'slug', s.slug,
                             'description', s.description, 'color', s.color,
-                            'icon', s.icon, 'createdAt', s.created_at,
+                            'icon', s.icon, 'archived', s.archived,
+                            'archivedAt', s.archived_at,
+                            'createdAt', s.created_at,
                             'updatedAt', s.updated_at),
                 s.updated_at
          FROM scopes s
@@ -603,7 +605,8 @@ fn load_current(
             "scope" => (
                 "SELECT rev, updated_at, json_object(
                     'id', id, 'name', name, 'slug', slug, 'description', description,
-                    'color', color, 'icon', icon, 'createdAt', created_at, 'updatedAt', updated_at)
+                    'color', color, 'icon', icon, 'archived', archived,
+                    'archivedAt', archived_at, 'createdAt', created_at, 'updatedAt', updated_at)
                  FROM scopes WHERE id = ?1",
                 |row| row.get(2),
             ),
@@ -947,6 +950,17 @@ fn apply_scope(connection: &Connection, change: &SyncChange, data: &Value) -> Re
         .filter(|value| clean(value, 40))
         .map(str::to_string)
         .unwrap_or_else(|| created.clone());
+    let archived =
+        bool_field(data, "archived") || data.get("archivedAt").and_then(Value::as_str).is_some();
+    let archived_at = if archived {
+        data.get("archivedAt")
+            .and_then(Value::as_str)
+            .filter(|value| clean(value, 40))
+            .map(str::to_string)
+            .or_else(|| Some(updated.clone()))
+    } else {
+        None
+    };
 
     let exists: bool = connection
         .query_row("SELECT 1 FROM scopes WHERE id = ?1", [id], |_| Ok(()))
@@ -958,7 +972,8 @@ fn apply_scope(connection: &Connection, change: &SyncChange, data: &Value) -> Re
         let slug = unique_scope_slug(connection, &slug, id)?;
         connection.execute(
             "UPDATE scopes SET name = ?1, slug = ?2, description = ?3, color = ?4,
-                    icon = ?5, updated_at = ?6, rev = ?7 WHERE id = ?8",
+                    icon = ?5, updated_at = ?6, archived = ?7, archived_at = ?8,
+                    rev = ?9 WHERE id = ?10",
             params![
                 name,
                 slug,
@@ -966,6 +981,8 @@ fn apply_scope(connection: &Connection, change: &SyncChange, data: &Value) -> Re
                 color,
                 icon,
                 updated,
+                archived as i64,
+                archived_at,
                 change.revision,
                 id
             ],
@@ -975,8 +992,9 @@ fn apply_scope(connection: &Connection, change: &SyncChange, data: &Value) -> Re
         let slug = unique_scope_slug(connection, &slug, id)?;
         connection.execute(
             "INSERT INTO scopes
-                (id, name, slug, description, color, icon, created_at, updated_at, rev)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                (id, name, slug, description, color, icon, created_at, updated_at,
+                 archived, archived_at, rev)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             params![
                 id,
                 name,
@@ -986,6 +1004,8 @@ fn apply_scope(connection: &Connection, change: &SyncChange, data: &Value) -> Re
                 icon,
                 created,
                 updated,
+                archived as i64,
+                archived_at,
                 change.revision
             ],
         )?;

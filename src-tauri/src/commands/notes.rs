@@ -92,7 +92,7 @@ pub fn list_note_scopes(state: State<'_, AppState>) -> Result<Vec<Scope>, AppErr
         .db
         .lock()
         .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
-    crate::db::repositories::scopes::list(&connection)
+    crate::db::repositories::scopes::list(&connection, true)
 }
 
 #[tauri::command]

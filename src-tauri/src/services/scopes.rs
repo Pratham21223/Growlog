@@ -75,8 +75,11 @@ pub fn ensure_vault_dirs(vault_path: &Path) -> Result<(), AppError> {
     Ok(())
 }
 
-pub fn list(connection: &Connection) -> Result<Vec<scope_repo::Scope>, AppError> {
-    scope_repo::list(connection)
+pub fn list(
+    connection: &Connection,
+    include_archived: bool,
+) -> Result<Vec<scope_repo::Scope>, AppError> {
+    scope_repo::list(connection, include_archived)
 }
 
 fn safe_relative_path(value: &str) -> Option<&Path> {
@@ -276,6 +279,8 @@ pub fn create(
             icon,
             created_at: now.clone(),
             updated_at: now,
+            archived: false,
+            archived_at: None,
             task_count: 0,
             note_count: 0,
         },
@@ -311,6 +316,44 @@ pub fn update(
     }
 
     scope_repo::update(connection, id, &name, &description, &color, &icon)
+}
+
+pub fn archive(
+    connection: &Connection,
+    vault_path: &Path,
+    id: &str,
+    archived: bool,
+) -> Result<scope_repo::Scope, AppError> {
+    scope_repo::find_by_id(connection, id)?
+        .ok_or_else(|| AppError::new("not_found", "Scope not found."))?;
+    if archived {
+        let note_ids: Vec<String> = {
+            let mut statement = connection.prepare(
+                "SELECT id FROM notes
+                 WHERE scope_id = ?1 AND state = 'active'
+                 ORDER BY created_at",
+            )?;
+            let rows = statement.query_map([id], |row| row.get(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        for note_id in note_ids {
+            crate::services::notes::archive_note(connection, vault_path, &note_id, true)?;
+        }
+    } else {
+        let note_ids: Vec<String> = {
+            let mut statement = connection.prepare(
+                "SELECT id FROM notes
+                 WHERE scope_id = ?1 AND state = 'archived'
+                 ORDER BY created_at",
+            )?;
+            let rows = statement.query_map([id], |row| row.get(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        for note_id in note_ids {
+            crate::services::notes::archive_note(connection, vault_path, &note_id, false)?;
+        }
+    }
+    scope_repo::set_archived(connection, id, archived)
 }
 
 pub fn delete(
@@ -451,6 +494,38 @@ mod tests {
         }
         assert!(names.iter().any(|name| name.ends_with("scheduling.md")));
         assert!(names.iter().any(|name| name == &attachment.file_path));
+    }
+
+    #[test]
+    fn archiving_a_scope_archives_its_notes_and_hides_it() {
+        let connection = connection();
+        let vault = tempfile::tempdir().expect("vault");
+        let scope = create(&connection, vault.path(), input("Operating Systems")).expect("scope");
+        let note = crate::services::notes::create_note(
+            &connection,
+            vault.path(),
+            "Scheduling",
+            Some(&scope.id),
+            Some("Round robin."),
+        )
+        .expect("note");
+
+        let archived = archive(&connection, vault.path(), &scope.id, true).expect("archive");
+        assert!(archived.archived);
+        let loaded = crate::services::notes::find_by_id(&connection, &note.id)
+            .expect("find note")
+            .expect("note exists");
+        assert_eq!(loaded.state, "archived");
+        assert!(list(&connection, false).expect("active scopes").is_empty());
+        assert_eq!(list(&connection, true).expect("all scopes").len(), 1);
+
+        let unarchived = archive(&connection, vault.path(), &scope.id, false).expect("unarchive");
+        assert!(!unarchived.archived);
+        let restored = crate::services::notes::find_by_id(&connection, &note.id)
+            .expect("find note")
+            .expect("note exists");
+        assert_eq!(restored.state, "active");
+        assert_eq!(list(&connection, false).expect("active scopes").len(), 1);
     }
 
     #[test]

@@ -186,6 +186,14 @@ html.window-maximized .window-frame {
     -webkit-tap-highlight-color: transparent;
   }
 
+  .mobile-scroll-area {
+    scrollbar-width: none;
+  }
+
+  .mobile-scroll-area::-webkit-scrollbar {
+    display: none;
+  }
+
   #root,
   .window-frame,
   .window-shell {

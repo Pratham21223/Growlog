@@ -167,9 +167,9 @@ async fn handle_info(State(state): State<ServerState>) -> Json<InfoResponse> {
                 .db
                 .lock()
                 .map(|connection| super::lan_sync_enabled(&connection))
-                .unwrap_or(true)
+                .unwrap_or(false)
         })
-        .unwrap_or(true);
+        .unwrap_or(false);
     Json(InfoResponse {
         protocol: PROTOCOL_VERSION,
         server: state.info.clone(),

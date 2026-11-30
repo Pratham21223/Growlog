@@ -934,7 +934,7 @@ pub fn reconcile_vault(connection: &Connection, vault_path: &Path) -> Result<usi
     if !vault_path.is_dir() {
         return Ok(0);
     }
-    let scope_by_slug: HashMap<String, String> = scope_repo::list(connection)?
+    let scope_by_slug: HashMap<String, String> = scope_repo::list(connection, true)?
         .into_iter()
         .map(|scope| (scope.slug, scope.id))
         .collect();

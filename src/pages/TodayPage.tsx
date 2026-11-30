@@ -35,7 +35,10 @@ export function TodayPage({ name }: { name: string }) {
   });
 
   const todayQuery = useQuery({ queryKey: ["today"], queryFn: getToday });
-  const scopesQuery = useQuery({ queryKey: ["scopes"], queryFn: listScopes });
+  const scopesQuery = useQuery({
+    queryKey: ["scopes"],
+    queryFn: () => listScopes(),
+  });
   const { toggle, add, reorder } = useTaskMutations();
 
   const payload = todayQuery.data;

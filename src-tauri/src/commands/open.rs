@@ -60,6 +60,15 @@ fn frontmatter_title(frontmatter: Option<&str>) -> Option<String> {
     (!title.is_empty()).then(|| title.chars().take(200).collect())
 }
 
+fn frontmatter_id(frontmatter: Option<&str>) -> Option<String> {
+    let line = frontmatter?
+        .lines()
+        .find(|line| line.trim_start().starts_with("id:"))?;
+    let value = line.trim_start().strip_prefix("id:")?.trim();
+    let value = value.trim_matches('"').trim_matches('\'').trim();
+    (!value.is_empty()).then(|| value.chars().take(200).collect())
+}
+
 fn title_from_markdown_path(path: &Path) -> String {
     let title = path
         .file_stem()
@@ -152,10 +161,13 @@ fn find_or_create_scope(
     name: &str,
     description: &str,
 ) -> Result<scope_repo::Scope, AppError> {
-    let existing = scope_repo::list(connection)?
+    let existing = scope_repo::list(connection, true)?
         .into_iter()
         .find(|scope| scope.name.eq_ignore_ascii_case(name));
     if let Some(scope) = existing {
+        if scope.archived {
+            return scope_repo::set_archived(connection, &scope.id, false);
+        }
         return Ok(scope);
     }
     scope_service::create(
@@ -442,6 +454,67 @@ pub fn import_markdown_folder(
     import_markdown_folder_inner(&connection, &vault_path, Path::new(&path))
 }
 
+fn import_markdown_zip_scope_data_inner(
+    connection: &rusqlite::Connection,
+    vault_path: &Path,
+    file_name: &str,
+    bytes: Vec<u8>,
+) -> Result<FolderImportResult, AppError> {
+    let extracted = extract_markdown_zip(vault_path, bytes)?;
+    let (files, mut skipped) = collect_markdown_files(&extracted.directory)?;
+    skipped += extracted.skipped;
+    if files.is_empty() {
+        return Err(AppError::new(
+            "validation",
+            "That ZIP archive does not contain any Markdown files.",
+        ));
+    }
+    let scope_name = zip_scope_name(Path::new(file_name));
+    let description = format!("Markdown notes from {file_name}");
+    let scope = find_or_create_scope(connection, vault_path, &scope_name, &description)?;
+    let (imported, import_skipped) =
+        import_markdown_files_into_scope(connection, vault_path, &files, Some(&scope.id))?;
+    skipped += import_skipped;
+    Ok(FolderImportResult {
+        scope,
+        imported,
+        skipped,
+    })
+}
+
+#[tauri::command]
+pub fn import_markdown_zip_scope_data(
+    state: tauri::State<'_, AppState>,
+    file_name: String,
+    data_base64: String,
+) -> Result<FolderImportResult, AppError> {
+    if !file_name.trim().to_ascii_lowercase().ends_with(".zip") {
+        return Err(AppError::new(
+            "validation",
+            "Only .zip archives can be imported with this command.",
+        ));
+    }
+    let bytes = STANDARD
+        .decode(data_base64)
+        .map_err(|_| AppError::new("validation", "The ZIP archive data is not valid base64."))?;
+    if bytes.len() > MAX_ZIP_BYTES {
+        return Err(AppError::new(
+            "validation",
+            "ZIP archives larger than 50 MB are not supported.",
+        ));
+    }
+    let vault_path = state
+        .vault_path
+        .read()
+        .map_err(|_| AppError::new("vault_lock", "The vault path lock is poisoned."))?
+        .clone();
+    let connection = state
+        .db
+        .lock()
+        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+    import_markdown_zip_scope_data_inner(&connection, &vault_path, &file_name, bytes)
+}
+
 #[tauri::command]
 pub fn import_markdown_zip_scope(
     state: tauri::State<'_, AppState>,
@@ -569,14 +642,27 @@ fn import_markdown_file(
                 error,
             )
         })?;
-        normalize_relative(
-            destination
-                .strip_prefix(&canonical_vault)
-                .unwrap_or(destination.as_path()),
-        )
+        // `destination` is built from `vault_path`, so strip that exact root
+        // first. Canonicalizing the vault can resolve `/data/user/0` to
+        // `/data/data` on Android and make a canonical-prefix match fail.
+        destination
+            .strip_prefix(vault_path)
+            .or_else(|_| destination.strip_prefix(&canonical_vault))
+            .map(normalize_relative)
+            .map_err(|_| {
+                AppError::new(
+                    "paths",
+                    "The copied Markdown file was placed outside the vault.",
+                )
+            })?
     };
 
-    notes::reconcile_vault(connection, vault_path)?;
+    // Reconciliation also imports any other files that appeared in the
+    // vault. A problem with an unrelated note must not prevent this newly
+    // opened file from being handed back to the UI.
+    if let Err(error) = notes::reconcile_vault(connection, vault_path) {
+        tracing::warn!(%error, "vault reconciliation failed while opening a note");
+    }
     let note_id: Option<String> = connection
         .query_row(
             "SELECT id FROM notes WHERE file_path = ?1",
@@ -584,6 +670,33 @@ fn import_markdown_file(
             |row| row.get(0),
         )
         .optional()?;
+    // Older Android builds could write an absolute path into the inventory
+    // query while reconciliation still stored the correct vault-relative
+    // path. If that happens, recover the ID from the frontmatter that
+    // reconciliation just wrote so the imported note still opens.
+    let note_id = match note_id {
+        Some(id) => Some(id),
+        None => {
+            let absolute = vault_path.join(&relative);
+            fs::read_to_string(&absolute)
+                .ok()
+                .and_then(|content| {
+                    let (frontmatter, _) = notes::split_frontmatter(&content);
+                    frontmatter_id(frontmatter)
+                })
+                .and_then(|id| {
+                    connection
+                        .query_row(
+                            "SELECT id FROM notes WHERE id = ?1 AND state != 'missing'",
+                            [&id],
+                            |row| row.get(0),
+                        )
+                        .optional()
+                        .ok()
+                        .flatten()
+                })
+        }
+    };
     note_id.ok_or_else(|| {
         AppError::new(
             "not_found",
@@ -644,9 +757,10 @@ pub fn take_pending_open_note(
     if cfg!(mobile) {
         let pending_path = state.paths.app_data_dir.join("pending-open-note.txt");
         if let Ok(value) = fs::read_to_string(&pending_path) {
-            let _ = fs::remove_file(&pending_path);
             let path = PathBuf::from(value.trim());
-            if !path.as_os_str().is_empty() {
+            if path.as_os_str().is_empty() {
+                let _ = fs::remove_file(&pending_path);
+            } else {
                 let vault_path = state
                     .vault_path
                     .read()
@@ -656,9 +770,26 @@ pub fn take_pending_open_note(
                     .db
                     .lock()
                     .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
-                if let Ok(note_id) = import_markdown_file(&connection, &vault_path, &path) {
-                    drop(connection);
-                    return Ok(Some(note_id));
+                match import_markdown_file(&connection, &vault_path, &path) {
+                    Ok(note_id) => {
+                        drop(connection);
+                        let _ = fs::remove_file(&pending_path);
+                        // Emit as well as returning the ID: the event also
+                        // covers the case where the app was just resumed and
+                        // the invoking promise is no longer around.
+                        show_note(&app, &note_id);
+                        return Ok(Some(note_id));
+                    }
+                    Err(error) => {
+                        // Keep the handoff file so the next poll can retry;
+                        // deleting it here loses the request if the vault is
+                        // still being initialized.
+                        tracing::warn!(
+                            path = %path.display(),
+                            %error,
+                            "could not open the pending Markdown file"
+                        );
+                    }
                 }
             }
         }
