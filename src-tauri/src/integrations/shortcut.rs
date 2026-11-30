@@ -18,6 +18,10 @@ const NOTE_SHORTCUT_ID: &str = "quick-note";
 const OPEN_TRIGGER: &str = "CTRL+ALT+g";
 #[cfg(target_os = "linux")]
 const NOTE_TRIGGER: &str = "CTRL+ALT+n";
+#[cfg(target_os = "linux")]
+const SEARCH_SHORTCUT_ID: &str = "global-search";
+#[cfg(target_os = "linux")]
+const SEARCH_TRIGGER: &str = "CTRL+ALT+k";
 
 #[cfg(all(target_os = "linux", debug_assertions))]
 const PORTAL_APP_ID: &str = "dev.growlog.dev";
@@ -60,15 +64,29 @@ fn register_plugin_shortcuts(app: &AppHandle) -> Result<(), String> {
         },
     );
 
+    let search_handle = app.clone();
+    let search = app.global_shortcut().on_shortcut(
+        "CommandOrControl+Alt+K",
+        move |_app, _shortcut, event| {
+            if event.state == ShortcutState::Pressed
+                && let Err(error) = crate::commands::windows::show_spotlight_window(&search_handle)
+            {
+                tracing::warn!("global shortcut failed to show search: {error}");
+            }
+        },
+    );
+
     let open_error = open.err();
     let note_error = note.err();
-    if open_error.is_none() && note_error.is_none() {
+    let search_error = search.err();
+    if open_error.is_none() && note_error.is_none() && search_error.is_none() {
         tracing::info!("registered global shortcuts with the OS plugin");
         set_status(app, "plugin", true, "Registered with the operating system.");
         Ok(())
     } else {
         Err(open_error
             .or(note_error)
+            .or(search_error)
             .map(|error| error.to_string())
             .unwrap_or_else(|| "unknown shortcut error".to_string()))
     }
@@ -90,6 +108,11 @@ fn set_status(app: &AppHandle, mode: &str, registered: bool, message: &str) {
                 "Cmd+Alt+N".to_string()
             } else {
                 "Ctrl+Alt+N".to_string()
+            },
+            search_trigger: if cfg!(target_os = "macos") {
+                "Cmd+Alt+K".to_string()
+            } else {
+                "Ctrl+Alt+K".to_string()
             },
             message: message.to_string(),
         };
@@ -253,6 +276,8 @@ async fn register_portal(app: &AppHandle) -> Result<(), String> {
     let bindings = [
         NewShortcut::new(OPEN_SHORTCUT_ID, "Open Growlog").preferred_trigger(OPEN_TRIGGER),
         NewShortcut::new(NOTE_SHORTCUT_ID, "New quick note").preferred_trigger(NOTE_TRIGGER),
+        NewShortcut::new(SEARCH_SHORTCUT_ID, "Search Growlog and apps")
+            .preferred_trigger(SEARCH_TRIGGER),
     ];
     let request = shortcuts
         .bind_shortcuts(&session, &bindings, None, Default::default())
@@ -270,6 +295,9 @@ async fn register_portal(app: &AppHandle) -> Result<(), String> {
     let has_note = accepted
         .iter()
         .any(|shortcut| shortcut.id() == NOTE_SHORTCUT_ID);
+    let has_search = accepted
+        .iter()
+        .any(|shortcut| shortcut.id() == SEARCH_SHORTCUT_ID);
 
     for shortcut in accepted {
         tracing::info!(
@@ -279,15 +307,15 @@ async fn register_portal(app: &AppHandle) -> Result<(), String> {
         );
     }
 
-    if !has_open && !has_note {
+    if !has_open && !has_note && !has_search {
         return Err("the desktop did not accept the shortcuts".to_string());
     }
 
     set_status(
         app,
         "portal",
-        has_open && has_note,
-        if has_open && has_note {
+        has_open && has_note && has_search,
+        if has_open && has_note && has_search {
             "Registered through the desktop portal."
         } else {
             "The desktop accepted only some of the shortcuts."
@@ -312,6 +340,10 @@ async fn register_portal(app: &AppHandle) -> Result<(), String> {
             && let Err(error) = crate::commands::windows::show_capture_window(app)
         {
             tracing::warn!("global shortcut failed to show quick note: {error}");
+        } else if id == SEARCH_SHORTCUT_ID
+            && let Err(error) = crate::commands::windows::show_spotlight_window(app)
+        {
+            tracing::warn!("global shortcut failed to show search: {error}");
         }
     }
 

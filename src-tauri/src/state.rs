@@ -15,6 +15,7 @@ pub struct ShortcutStatus {
     pub registered: bool,
     pub open_trigger: String,
     pub trigger: String,
+    pub search_trigger: String,
     pub message: String,
 }
 
@@ -25,6 +26,7 @@ impl Default for ShortcutStatus {
             registered: false,
             open_trigger: "Ctrl+Alt+G".to_string(),
             trigger: "Ctrl+Alt+N".to_string(),
+            search_trigger: "Ctrl+Alt+K".to_string(),
             message: "Registering the global shortcuts…".to_string(),
         }
     }

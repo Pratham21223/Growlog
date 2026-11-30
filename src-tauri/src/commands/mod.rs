@@ -8,6 +8,7 @@ pub mod open;
 pub mod recurrence;
 pub mod scopes;
 pub mod settings;
+pub mod spotlight;
 pub mod sync;
 pub mod tasks;
 pub mod windows;

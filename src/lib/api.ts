@@ -5,6 +5,7 @@ export interface ShortcutStatus {
   registered: boolean;
   openTrigger: string;
   trigger: string;
+  searchTrigger: string;
   message: string;
 }
 
@@ -219,6 +220,33 @@ export function showCaptureWindow() {
 
 export function showMainWindow() {
   return invoke<void>("show_main");
+}
+
+export function showSpotlightWindow() {
+  return invoke<void>("show_spotlight");
+}
+
+export function hideSpotlightWindow() {
+  return invoke<void>("hide_spotlight");
+}
+
+export interface SystemApp {
+  id: string;
+  name: string;
+  description: string;
+  desktopPath: string;
+}
+
+export function searchSystemApps(query: string, limit = 8) {
+  return invoke<SystemApp[]>("search_system_apps", { query, limit });
+}
+
+export function openSystemApp(desktopPath: string) {
+  return invoke<void>("open_system_app", { desktopPath });
+}
+
+export function openMainRoute(route: string) {
+  return invoke<void>("open_main_route", { route });
 }
 
 export function openAppWindow() {

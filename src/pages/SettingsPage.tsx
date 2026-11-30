@@ -599,7 +599,8 @@ export function SettingsPage({
                 <div>
                   <h2 className="text-sm font-semibold text-ink">Global shortcuts</h2>
                   <p className="mt-0.5 text-xs text-muted">
-                    Open Growlog or start a note from anywhere.
+                    Open Growlog, start a note, or search notes and apps from
+                    anywhere.
                   </p>
                 </div>
                 <Button
@@ -616,7 +617,7 @@ export function SettingsPage({
                   New quick note
                 </Button>
               </div>
-              <div className="grid border-t border-line sm:grid-cols-2">
+              <div className="grid border-t border-line sm:grid-cols-3">
                 <div className="flex items-center justify-between gap-3 px-5 py-3">
                   <span className="text-xs text-muted">Open app</span>
                   <kbd className="rounded-lg border border-line bg-canvas px-2.5 py-1.5 font-mono text-[11px] text-ink">
@@ -627,6 +628,12 @@ export function SettingsPage({
                   <span className="text-xs text-muted">New quick note</span>
                   <kbd className="rounded-lg border border-line bg-canvas px-2.5 py-1.5 font-mono text-[11px] text-ink">
                     {settings.shortcut.trigger}
+                  </kbd>
+                </div>
+                <div className="flex items-center justify-between gap-3 border-t border-line px-5 py-3 sm:border-l sm:border-t-0">
+                  <span className="text-xs text-muted">Search everything</span>
+                  <kbd className="rounded-lg border border-line bg-canvas px-2.5 py-1.5 font-mono text-[11px] text-ink">
+                    {settings.shortcut.searchTrigger}
                   </kbd>
                 </div>
               </div>

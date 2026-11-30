@@ -273,6 +273,53 @@ pub fn save_sticky_state(app: &tauri::AppHandle) {
 }
 
 #[cfg(desktop)]
+pub fn show_spotlight_window(app: &tauri::AppHandle) -> Result<(), AppError> {
+    let window = app
+        .get_webview_window("spotlight")
+        .ok_or_else(|| AppError::new("window", "The search window is not available."))?;
+
+    let monitor = app
+        .get_webview_window("main")
+        .and_then(|main| main.current_monitor().ok().flatten())
+        .or_else(|| window.current_monitor().ok().flatten())
+        .or_else(|| window.primary_monitor().ok().flatten());
+    if let Some(monitor) = monitor {
+        let area = monitor.work_area();
+        let size = window.outer_size()?;
+        let x = area.position.x + ((area.size.width as i32 - size.width as i32) / 2).max(0);
+        let y = area.position.y + (area.size.height as i32 / 5);
+        window.set_position(PhysicalPosition::new(x, y))?;
+    }
+
+    window.show()?;
+    window.set_focus()?;
+    let _ = app.emit_to("spotlight", "spotlight:opened", ());
+    Ok(())
+}
+
+#[cfg(desktop)]
+pub fn hide_spotlight_window(app: &tauri::AppHandle) -> Result<(), AppError> {
+    let window = app
+        .get_webview_window("spotlight")
+        .ok_or_else(|| AppError::new("window", "The search window is not available."))?;
+    window.hide()?;
+    Ok(())
+}
+
+#[cfg(mobile)]
+pub fn show_spotlight_window(_app: &tauri::AppHandle) -> Result<(), AppError> {
+    Err(AppError::new(
+        "unsupported",
+        "Global search is desktop-only.",
+    ))
+}
+
+#[cfg(mobile)]
+pub fn hide_spotlight_window(_app: &tauri::AppHandle) -> Result<(), AppError> {
+    Ok(())
+}
+
+#[cfg(desktop)]
 pub fn show_capture_window(app: &tauri::AppHandle) -> Result<(), AppError> {
     let window = app
         .get_webview_window("capture")
@@ -472,6 +519,16 @@ pub fn open_app_window(app: tauri::AppHandle) -> Result<(), AppError> {
 #[tauri::command]
 pub fn show_capture(app: tauri::AppHandle) -> Result<(), AppError> {
     show_capture_window(&app)
+}
+
+#[tauri::command]
+pub fn show_spotlight(app: tauri::AppHandle) -> Result<(), AppError> {
+    show_spotlight_window(&app)
+}
+
+#[tauri::command]
+pub fn hide_spotlight(app: tauri::AppHandle) -> Result<(), AppError> {
+    hide_spotlight_window(&app)
 }
 
 #[cfg(desktop)]

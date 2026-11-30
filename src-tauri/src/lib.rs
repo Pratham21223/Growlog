@@ -188,6 +188,10 @@ pub fn run() {
                         commands::windows::save_sticky_state(window.app_handle());
                         let _ = window.hide();
                     }
+                    "spotlight" => {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
                     _ => {}
                 }
             }
@@ -301,6 +305,11 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::health::health_check,
+            commands::spotlight::search_system_apps,
+            commands::spotlight::open_system_app,
+            commands::spotlight::open_main_route,
+            commands::windows::show_spotlight,
+            commands::windows::hide_spotlight,
             commands::sync::get_sync_status,
             commands::sync::set_lan_sync_enabled,
             commands::sync::sync_now,

@@ -314,6 +314,11 @@ function Shell() {
     const unlisten = listen<string>("growlog:open-note", (event) => {
       if (event.payload) openNote(event.payload);
     });
+    const unlistenRoute = listen<string>("growlog:navigate", (event) => {
+      if (event.payload?.startsWith("#/")) {
+        window.location.hash = event.payload;
+      }
+    });
     // Android delivers VIEW intents through MainActivity. Poll the small
     // handoff file so an already-running app opens the selected note.
     const timer = isMobile
@@ -323,6 +328,7 @@ function Shell() {
       disposed = true;
       if (timer) window.clearInterval(timer);
       void unlisten.then((dispose) => dispose());
+      void unlistenRoute.then((dispose) => dispose());
     };
   }, []);
 

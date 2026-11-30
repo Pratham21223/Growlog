@@ -65,6 +65,24 @@
         "focus": false,
         "shadow": true,
         "transparent": true
+      },
+      {
+        "label": "spotlight",
+        "title": "Growlog Search",
+        "url": "spotlight.html",
+        "width": 860,
+        "height": 580,
+        "minWidth": 860,
+        "minHeight": 580,
+        "resizable": false,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "center": false,
+        "visible": false,
+        "focus": false,
+        "shadow": false,
+        "transparent": true
       }
     ],
     "security": {

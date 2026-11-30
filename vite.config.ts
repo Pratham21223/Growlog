@@ -20,6 +20,7 @@ export default defineConfig(() => ({
         main: resolve(root, "index.html"),
         capture: resolve(root, "capture.html"),
         sticky: resolve(root, "sticky.html"),
+        spotlight: resolve(root, "spotlight.html"),
       },
     },
   },
