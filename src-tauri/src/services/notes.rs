@@ -1035,6 +1035,62 @@ pub fn set_pinned(
 }
 
 pub fn archive_note(
+    db: &Mutex<Connection>,
+    vault_path: &Path,
+    id: &str,
+    archived: bool,
+) -> Result<NoteSummary, AppError> {
+    let note = {
+        let connection = db
+            .lock()
+            .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+        find_by_id(&connection, id)?.ok_or_else(|| AppError::new("not_found", "Note not found."))?
+    };
+
+    let absolute = vault_path.join(&note.file_path);
+    if absolute.is_file() {
+        let content = fs::read_to_string(&absolute)
+            .map_err(|error| AppError::io(format!("Cannot read {}", absolute.display()), error))?;
+        let (_, body) = split_frontmatter(&content);
+        let scope_slug = {
+            let connection = db
+                .lock()
+                .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+            scope_slug_for(&connection, note.scope_id.as_deref())?
+        };
+        let now = now_utc();
+        let markdown = render_note(
+            id,
+            &note.title,
+            scope_slug.as_deref(),
+            &note.created_at,
+            &now,
+            archived,
+            body,
+        );
+        atomic_write(&absolute, markdown.as_bytes())?;
+    }
+
+    let now = now_utc();
+    let connection = db
+        .lock()
+        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+    connection.execute(
+        "UPDATE notes SET state = ?1, archived_at = ?2, updated_at = ?3, file_modified_at = ?4
+         WHERE id = ?5",
+        params![
+            if archived { "archived" } else { "active" },
+            if archived { Some(now.clone()) } else { None },
+            now,
+            mtime_ms(&absolute),
+            id
+        ],
+    )?;
+    find_by_id(&connection, id)?
+        .ok_or_else(|| AppError::new("not_found", "Note not found after archive update."))
+}
+
+pub fn archive_note_locked(
     connection: &Connection,
     vault_path: &Path,
     id: &str,
@@ -1786,7 +1842,7 @@ mod tests {
         let connection = connection();
         let vault = tempfile::tempdir().expect("vault");
         let note = create_note(&connection, vault.path(), "Assets", None, None).expect("note");
-        let archived = archive_note(&connection, vault.path(), &note.id, true).expect("archive");
+        let archived = archive_note_locked(&connection, vault.path(), &note.id, true).expect("archive");
         assert_eq!(archived.state, "archived");
 
         let attachment = save_attachment(

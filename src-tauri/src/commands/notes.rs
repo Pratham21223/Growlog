@@ -176,12 +176,8 @@ pub fn archive_note(
     id: String,
     archived: bool,
 ) -> Result<NoteSummary, AppError> {
-    let connection = state
-        .db
-        .lock()
-        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
     let vault_path = vault_path(&state)?;
-    notes::archive_note(&connection, &vault_path, &id, archived)
+    notes::archive_note(&state.db, &vault_path, &id, archived)
 }
 
 #[tauri::command]

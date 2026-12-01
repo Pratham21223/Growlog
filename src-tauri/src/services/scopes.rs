@@ -337,7 +337,7 @@ pub fn archive(
             rows.collect::<Result<Vec<_>, _>>()?
         };
         for note_id in note_ids {
-            crate::services::notes::archive_note(connection, vault_path, &note_id, true)?;
+            crate::services::notes::archive_note_locked(connection, vault_path, &note_id, true)?;
         }
     } else {
         let note_ids: Vec<String> = {
@@ -350,7 +350,7 @@ pub fn archive(
             rows.collect::<Result<Vec<_>, _>>()?
         };
         for note_id in note_ids {
-            crate::services::notes::archive_note(connection, vault_path, &note_id, false)?;
+            crate::services::notes::archive_note_locked(connection, vault_path, &note_id, false)?;
         }
     }
     scope_repo::set_archived(connection, id, archived)
