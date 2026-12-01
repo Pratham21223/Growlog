@@ -1624,9 +1624,10 @@ pub fn read_note_image(
                 _ => continue,
             },
         };
-        let bytes =
-            fs::read(&canonical).map_err(|error| AppError::io("Cannot read the image", error))?;
-        return Ok(format!("data:{mime};base64,{}", STANDARD.encode(bytes)));
+        // Return the canonical path instead of base64-encoding the whole file.
+        // The frontend resolves it through Tauri's asset protocol, avoiding
+        // large base64 strings in memory.
+        return Ok(canonical.display().to_string());
     }
 
     Err(AppError::new("not_found", "Image not found."))
@@ -1906,11 +1907,11 @@ mod tests {
         let source = format!("../{}", attachment.file_path);
         let image = read_note_image(&connection, vault.path(), &note.id, &source)
             .expect("attachment renders");
-        assert!(image.starts_with("data:image/png;base64,"));
+        assert!(image.ends_with(&attachment.file_path));
         let root_relative =
             read_note_image(&connection, vault.path(), &note.id, &attachment.file_path)
                 .expect("vault-relative attachment renders");
-        assert!(root_relative.starts_with("data:image/png;base64,"));
+        assert!(root_relative.ends_with(&attachment.file_path));
         let wrong =
             read_note_image(&connection, vault.path(), &note.id, "../Attachments/hmm").err();
         // The deliberately wrong path must not render.
@@ -1954,7 +1955,7 @@ mod tests {
             let source = format!("../{}", attachment.file_path);
             let image = read_note_image(&connection, vault.path(), &note.id, &source)
                 .unwrap_or_else(|error| panic!("{name} should render: {error:?}"));
-            assert!(image.starts_with("data:image/"), "{name}: {image}");
+            assert!(image.ends_with(&attachment.file_path), "{name}: {image}");
         }
 
         assert!(

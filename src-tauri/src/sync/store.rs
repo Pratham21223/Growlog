@@ -1993,7 +1993,7 @@ mod tests {
             &format!("../{}", attachment.file_path),
         )
         .expect("image should load on second device");
-        assert!(image.starts_with("data:image/png;base64,"));
+        assert!(image.ends_with(&attachment.file_path));
     }
 
     #[test]

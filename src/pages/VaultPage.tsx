@@ -37,6 +37,7 @@ import {
 } from "@/lib/api";
 import { navigate, useHashRoute } from "@/lib/router";
 import { isMobile } from "@/lib/platform";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { useToast } from "@/lib/toast";
 import { errorCode, errorMessage, cn } from "@/lib/utils";
 import {
@@ -1080,7 +1081,12 @@ function NoteEditorPage({
     ) {
       return source;
     }
-    return readNoteImage(id, source);
+    const path = await readNoteImage(id, source);
+    // readNoteImage now returns a vault-local file path; resolve it through
+    // Tauri's asset protocol to avoid base64-encoding the whole image.
+    return path.startsWith("asset://") || path.includes("://")
+      ? path
+      : convertFileSrc(path);
   };
 
   if (detailQuery.isLoading) {
