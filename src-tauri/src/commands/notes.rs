@@ -182,12 +182,8 @@ pub fn archive_note(
 
 #[tauri::command]
 pub fn delete_note(state: State<'_, AppState>, id: String) -> Result<(), AppError> {
-    let mut connection = state
-        .db
-        .lock()
-        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
     let vault_path = vault_path(&state)?;
-    notes::delete_note(&mut connection, &vault_path, &id)
+    notes::delete_note(&state.db, &vault_path, &id)
 }
 
 #[tauri::command]

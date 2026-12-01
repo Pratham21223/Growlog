@@ -395,7 +395,7 @@ pub fn delete(
             rows.collect::<Result<Vec<_>, _>>()?
         };
         for note_id in note_ids {
-            crate::services::notes::delete_note(connection, vault_path, &note_id)?;
+            crate::services::notes::delete_note_locked(connection, vault_path, &note_id)?;
         }
     }
 

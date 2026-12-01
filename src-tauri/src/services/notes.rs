@@ -1134,6 +1134,55 @@ pub fn archive_note_locked(
 }
 
 pub fn delete_note(
+    db: &Mutex<Connection>,
+    vault_path: &Path,
+    id: &str,
+) -> Result<(), AppError> {
+    let note = {
+        let mut connection = db
+            .lock()
+            .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+        find_by_id(&connection, id)?.ok_or_else(|| AppError::new("not_found", "Note not found."))?
+    };
+
+    let source = vault_path.join(&note.file_path);
+    let trash_root = vault_path.join(".trash");
+    fs::create_dir_all(&trash_root)
+        .map_err(|error| AppError::io("Cannot create the vault trash", error))?;
+    let stamp = chrono::Local::now().format("%Y-%m-%dT%H-%M-%S");
+    let trash = trash_root.join(format!("{stamp}-{id}"));
+    fs::create_dir_all(&trash)
+        .map_err(|error| AppError::io("Cannot create a trash folder", error))?;
+
+    if source.is_file() {
+        let target = trash.join(
+            source
+                .file_name()
+                .ok_or_else(|| AppError::new("path", "Note file has no name."))?,
+        );
+        fs::rename(&source, &target).map_err(|error| {
+            AppError::io(format!("Cannot move {} to trash", source.display()), error)
+        })?;
+    }
+
+    let attachments = vault_path.join("Attachments").join(id);
+    if attachments.is_dir() {
+        let target = trash.join("attachments");
+        fs::rename(&attachments, &target).map_err(|error| {
+            AppError::io(format!("Cannot move attachments for {}", id), error)
+        })?;
+    }
+
+    let mut connection = db
+        .lock()
+        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+    connection.execute("DELETE FROM notes WHERE id = ?1", [id])?;
+    connection.execute("DELETE FROM notes_fts WHERE note_id = ?1", [id])?;
+    connection.execute("DELETE FROM attachments WHERE note_id = ?1", [id])?;
+    Ok(())
+}
+
+pub fn delete_note_locked(
     connection: &mut Connection,
     vault_path: &Path,
     id: &str,
@@ -1868,7 +1917,7 @@ mod tests {
         assert!(wrong.is_some());
 
         let mut connection = connection;
-        delete_note(&mut connection, vault.path(), &note.id).expect("delete");
+        delete_note_locked(&mut connection, vault.path(), &note.id).expect("delete");
         assert!(find_by_id(&connection, &note.id).expect("find").is_none());
         let trash = vault.path().join(".trash");
         assert!(trash.is_dir());
