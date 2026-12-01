@@ -762,6 +762,92 @@ pub fn read_note_locked(
 
 
 pub fn save_note(
+    db: &Mutex<Connection>,
+    vault_path: &Path,
+    id: &str,
+    title: &str,
+    body: &str,
+    expected_modified_at: Option<i64>,
+    force: bool,
+) -> Result<NoteDetail, AppError> {
+    // Phase 1: validate and read metadata under the lock.
+    let note = {
+        let connection = db
+            .lock()
+            .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+        find_by_id(&connection, id)?.ok_or_else(|| AppError::new("not_found", "Note not found."))?
+    };
+
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(AppError::new("validation", "Note title cannot be empty."));
+    }
+    if title.chars().count() > 200 {
+        return Err(AppError::new(
+            "validation",
+            "Note title must be 200 characters or fewer.",
+        ));
+    }
+
+    let absolute = vault_path.join(&note.file_path);
+    if !absolute.is_file() {
+        return Err(AppError::new(
+            "not_found",
+            "The note file is missing. Recreate or remove the note record.",
+        ));
+    }
+    let current_modified = mtime_ms(&absolute);
+    if !force
+        && let Some(expected) = expected_modified_at
+        && current_modified != Some(expected)
+    {
+        return Err(AppError::new(
+            "conflict",
+            "The note changed on disk. Reload it or overwrite deliberately.",
+        ));
+    }
+
+    let scope_slug = {
+        let connection = db
+            .lock()
+            .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+        scope_slug_for(&connection, note.scope_id.as_deref())?
+    };
+    let now = now_utc();
+    let archived = note.state == "archived";
+    let markdown = render_note(
+        id,
+        title,
+        scope_slug.as_deref(),
+        &note.created_at,
+        &now,
+        archived,
+        body,
+    );
+    atomic_write(&absolute, markdown.as_bytes())?;
+    let modified = mtime_ms(&absolute);
+
+    // Phase 2: update DB under the lock.
+    let connection = db
+        .lock()
+        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+    connection.execute(
+        "UPDATE notes SET title = ?1, updated_at = ?2, file_modified_at = ?3 WHERE id = ?4",
+        params![title, now, modified, id],
+    )?;
+    reindex(&connection, id, title, body)?;
+
+    let note = find_by_id(&connection, id)?
+        .ok_or_else(|| AppError::new("not_found", "Note not found after save."))?;
+    Ok(NoteDetail {
+        note,
+        body: body.to_string(),
+        file_modified_at: modified,
+        missing: false,
+    })
+}
+
+pub fn save_note_locked(
     connection: &Connection,
     vault_path: &Path,
     id: &str,
@@ -868,7 +954,7 @@ pub fn move_note(
         .unwrap_or("note");
     let (new_relative, new_absolute) = unique_note_path(vault_path, target_folder, slug)?;
     if new_absolute == old_absolute {
-        return save_note(
+        return save_note_locked(
             connection,
             vault_path,
             id,
@@ -1581,7 +1667,7 @@ mod tests {
         assert_eq!(detail.body.trim(), "Body");
 
         let saved = save_note(
-            &db.lock().expect("lock"),
+            &db,
             vault.path(),
             &note.id,
             "Better title",
@@ -1596,7 +1682,7 @@ mod tests {
         assert!(content.contains("Body"));
 
         let error = save_note(
-            &db.lock().expect("lock"),
+            &db,
             vault.path(),
             &note.id,
             "Again",
@@ -1646,7 +1732,7 @@ mod tests {
             Some("First version"),
         )
         .expect("note");
-        save_note(
+        save_note_locked(
             &connection,
             vault.path(),
             &note.id,

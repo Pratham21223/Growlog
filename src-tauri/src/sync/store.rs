@@ -1964,7 +1964,7 @@ mod tests {
         )
         .expect("attachment");
         let body = format!("Before image\n\n{}", attachment.markdown);
-        note_service::save_note(
+        note_service::save_note_locked(
             &left,
             left_vault.path(),
             &note.id,
@@ -1984,7 +1984,7 @@ mod tests {
         );
         eprintln!("IMAGE SYNC: {summary:?}");
         let detail =
-            note_service::read_note(&right, right_vault.path(), &note.id).expect("read right");
+            note_service::read_note_locked(&right, right_vault.path(), &note.id).expect("read right");
         assert!(detail.body.contains(attachment.markdown.as_str()));
         let image = note_service::read_note_image(
             &right,

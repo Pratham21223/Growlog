@@ -131,13 +131,9 @@ pub fn save_note(
     expected_modified_at: Option<i64>,
     force: Option<bool>,
 ) -> Result<NoteDetail, AppError> {
-    let connection = state
-        .db
-        .lock()
-        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
     let vault_path = vault_path(&state)?;
     notes::save_note(
-        &connection,
+        &state.db,
         &vault_path,
         &id,
         &title,
