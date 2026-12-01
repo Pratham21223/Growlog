@@ -911,7 +911,7 @@ function NoteEditorPage({
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [body, modifiedAt, saving, title, toggleEditing]);
+  }, [modifiedAt, saving, title, toggleEditing]);
 
   // Short debounce plus a periodic flush: fast typing should not leave edits
   // unsaved for long, even while the debounce keeps being reset.
@@ -929,7 +929,7 @@ function NoteEditorPage({
       window.clearTimeout(timer);
       window.clearInterval(interval);
     };
-  }, [body, conflict, detailQuery.data, dirty, error, id, saving, title]);
+  }, [conflict, detailQuery.data, dirty, error, id, saving, title]);
 
   // Flush the last edits when leaving the note, even if the debounce has not
   // elapsed yet. The request survives the component unmount.
