@@ -57,8 +57,6 @@ export interface Task {
   recurrenceRuleId: string | null;
   priority: number;
   sortOrder: number | null;
-  carryForwardDays: number;
-  carried: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -67,13 +65,11 @@ export interface TodayStats {
   total: number;
   completed: number;
   pending: number;
-  carried: number;
 }
 
 export interface TodayPayload {
   date: string;
   tasks: Task[];
-  carried: Task[];
   completedToday: Task[];
   stats: TodayStats;
 }
@@ -90,7 +86,6 @@ export interface DaySummary {
   total: number;
   completed: number;
   pending: number;
-  carried: number;
 }
 
 export interface DayCount {
@@ -237,6 +232,8 @@ export interface SystemApp {
   name: string;
   description: string;
   desktopPath: string;
+  icon: string | null;
+  categories: string;
 }
 
 export function searchSystemApps(query: string, limit = 8) {
@@ -251,8 +248,8 @@ export function openMainRoute(route: string) {
   return invoke<void>("open_main_route", { route });
 }
 
-export function openAppWindow() {
-  return invoke<void>("open_app_window");
+export function openAppWindow(route?: string) {
+  return invoke<void>("open_app_window", { route: route ?? null });
 }
 
 export function hideStickyWindow() {
@@ -551,15 +548,6 @@ export interface SyncStatus {
   mobile: boolean;
 }
 
-export interface SyncConflictSummary {
-  id: string;
-  entityType: "scope" | "recurrence" | "task" | "note" | "attachment";
-  entityId: string;
-  localRevision: number;
-  remoteRevision: number;
-  createdAt: string;
-}
-
 export function getSyncStatus() {
   return invoke<SyncStatus>("get_sync_status");
 }
@@ -570,14 +558,6 @@ export function setLanSyncEnabled(enabled: boolean) {
 
 export function syncNow() {
   return invoke<void>("sync_now");
-}
-
-export function listSyncConflicts(limit = 20) {
-  return invoke<SyncConflictSummary[]>("list_sync_conflicts", { limit });
-}
-
-export function clearSyncConflicts() {
-  return invoke<number>("clear_sync_conflicts");
 }
 
 export function takePendingOpenNote() {

@@ -232,5 +232,5 @@ pub fn refresh_counts(app: &AppHandle, status: &mut SyncStatus) {
         status.device_id = device_id.clone();
         status.pending_changes = store::count_pending(&connection, &device_id);
     }
-    status.conflicts = store::count_conflicts(&connection);
+    status.conflicts = 0;
 }

@@ -359,3 +359,462 @@
   opacity: 0.35;
   transition: opacity 120ms ease;
 }
+
+/* --------------------------------------------------------------------------
+   Code blocks
+   -------------------------------------------------------------------------- */
+
+.milkdown .milkdown-code-block {
+  margin: 0 0 1.1em;
+  padding: 10px 14px 14px;
+  background: var(--growlog-surface-2);
+  border: 1px solid var(--growlog-line);
+  border-radius: 12px;
+}
+
+.milkdown .milkdown-code-block .tools {
+  gap: 4px;
+}
+
+.milkdown .milkdown-code-block .tools .language-button {
+  color: var(--growlog-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+
+.milkdown .milkdown-code-block .cm-editor {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.milkdown .milkdown-code-block .cm-scroller {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+/* --------------------------------------------------------------------------
+   Mermaid diagrams
+   -------------------------------------------------------------------------- */
+
+.milkdown .milkdown-code-block .preview-panel .preview {
+  text-align: center;
+  overflow-x: auto;
+}
+
+.mermaid-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 88px;
+  padding: 18px 8px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--growlog-surface) 78%, transparent);
+}
+
+.mermaid-preview svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+  overflow: visible;
+}
+
+.mermaid-preview-loading,
+.mermaid-preview-empty {
+  justify-content: center;
+  color: var(--growlog-muted);
+  font-size: 12px;
+  letter-spacing: 0.01em;
+}
+
+.mermaid-preview-loading {
+  flex-direction: row;
+  gap: 10px;
+}
+
+.mermaid-preview-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid color-mix(in srgb, var(--growlog-accent) 28%, transparent);
+  border-top-color: var(--growlog-accent);
+  border-radius: 999px;
+  animation: mermaid-spin 800ms linear infinite;
+}
+
+@keyframes mermaid-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.mermaid-preview-error {
+  align-items: flex-start;
+  text-align: left;
+  border: 1px solid color-mix(in srgb, var(--growlog-danger) 35%, transparent);
+  background: color-mix(in srgb, var(--growlog-danger) 7%, transparent);
+}
+
+.mermaid-preview-error-title {
+  color: var(--growlog-danger);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.milkdown .ProseMirror .mermaid-preview-error pre,
+.mermaid-preview-error pre {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--growlog-muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.wysiwyg-readonly .milkdown-code-block .tools {
+  opacity: 0.75;
+}
+
+/* --------------------------------------------------------------------------
+   Callouts (GitHub-style blockquote alerts)
+   -------------------------------------------------------------------------- */
+
+.milkdown .ProseMirror blockquote.growlog-callout {
+  --callout-color: var(--growlog-accent);
+  padding: 12px 16px;
+  border-left-width: 3px;
+  border-left-color: var(--callout-color);
+  border-radius: 0 10px 10px 0;
+  background: color-mix(in srgb, var(--callout-color) 8%, transparent);
+  color: var(--growlog-ink);
+  font-style: normal;
+}
+
+.milkdown .ProseMirror blockquote.growlog-callout::before {
+  display: block;
+  margin-bottom: 5px;
+  color: var(--callout-color);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.growlog-callout-note,
+.growlog-callout-info {
+  --callout-color: var(--growlog-accent);
+}
+
+.growlog-callout-note::before {
+  content: "Note";
+}
+
+.growlog-callout-info::before {
+  content: "Info";
+}
+
+.growlog-callout-tip,
+.growlog-callout-success {
+  --callout-color: var(--growlog-accent-strong);
+}
+
+.growlog-callout-tip::before {
+  content: "Tip";
+}
+
+.growlog-callout-success::before {
+  content: "Success";
+}
+
+.growlog-callout-important {
+  --callout-color: var(--growlog-warning);
+}
+
+.growlog-callout-important::before {
+  content: "Important";
+}
+
+.growlog-callout-warning,
+.growlog-callout-caution {
+  --callout-color: var(--growlog-warning);
+}
+
+.growlog-callout-warning::before {
+  content: "Warning";
+}
+
+.growlog-callout-caution::before {
+  content: "Caution";
+}
+
+.growlog-callout-danger {
+  --callout-color: var(--growlog-danger);
+}
+
+.growlog-callout-danger::before {
+  content: "Danger";
+}
+
+.growlog-callout-marker {
+  display: none;
+}
+
+/* --------------------------------------------------------------------------
+   Footnotes
+   -------------------------------------------------------------------------- */
+
+.milkdown .ProseMirror sup[data-type="footnote_reference"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  margin: 0 1px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--growlog-accent-soft);
+  color: var(--growlog-accent-strong);
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 1;
+  vertical-align: super;
+}
+
+.milkdown .ProseMirror dl[data-type="footnote_definition"] {
+  margin: 1.4em 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--growlog-line);
+  font-size: 0.88em;
+  color: var(--growlog-muted);
+}
+
+.milkdown .ProseMirror dl[data-type="footnote_definition"] dt {
+  margin-bottom: 4px;
+  color: var(--growlog-accent-strong);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.milkdown .ProseMirror dl[data-type="footnote_definition"] dd {
+  margin: 0 0 8px;
+}
+
+.milkdown .ProseMirror dl[data-type="footnote_definition"] dd p {
+  margin-bottom: 0.4em;
+}
+
+/* --------------------------------------------------------------------------
+   Heading anchors and links
+   -------------------------------------------------------------------------- */
+
+.milkdown .ProseMirror h1,
+.milkdown .ProseMirror h2,
+.milkdown .ProseMirror h3,
+.milkdown .ProseMirror h4,
+.milkdown .ProseMirror h5,
+.milkdown .ProseMirror h6 {
+  scroll-margin-top: 16px;
+}
+
+.milkdown .ProseMirror a[href^="#"] {
+  text-decoration-style: dotted;
+}
+
+/* Tables keep their GFM alignment but never force the page wider. */
+.milkdown .ProseMirror .table-wrapper {
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.milkdown .ProseMirror table {
+  min-width: min(100%, 360px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mermaid-preview-spinner {
+    animation: none;
+  }
+}
+
+
+/* Full-window image viewer */
+.image-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  display: flex;
+  flex-direction: column;
+  background: color-mix(in srgb, var(--growlog-canvas) 82%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  user-select: none;
+}
+
+.image-lightbox-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--growlog-line);
+  background: color-mix(in srgb, var(--growlog-surface) 88%, transparent);
+}
+
+.image-lightbox-title {
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--growlog-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.image-lightbox-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border: 1px solid var(--growlog-line);
+  border-radius: 9px;
+  background: var(--growlog-surface);
+  color: var(--growlog-ink);
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.image-lightbox-icon-button:hover {
+  background: var(--growlog-surface-2);
+  border-color: var(--growlog-line-strong);
+}
+
+.image-lightbox-icon-button:focus-visible {
+  outline: 2px solid var(--growlog-accent);
+  outline-offset: 2px;
+}
+
+.image-lightbox-stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 24px;
+  cursor: zoom-in;
+}
+
+.image-lightbox-stage-zoomed {
+  cursor: grab;
+}
+
+.image-lightbox-stage-dragging {
+  cursor: grabbing;
+}
+
+.image-lightbox-frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: center center;
+  transition: transform 120ms ease-out;
+  will-change: transform;
+}
+
+.image-lightbox-stage-dragging .image-lightbox-frame {
+  transition: none;
+}
+
+.image-lightbox-frame img {
+  display: block;
+  max-width: min(100%, 1100px);
+  max-height: calc(100vh - 180px);
+  width: auto;
+  height: auto;
+  border-radius: 10px;
+  box-shadow: 0 28px 80px -30px rgba(0, 0, 0, 0.7);
+  object-fit: contain;
+}
+
+.image-lightbox-status {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--growlog-line);
+  border-radius: 10px;
+  background: var(--growlog-surface);
+  color: var(--growlog-muted);
+  font-size: 12px;
+  transform: translate(-50%, -50%);
+}
+
+.image-lightbox-controls {
+  position: absolute;
+  bottom: 22px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px;
+  border: 1px solid var(--growlog-line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--growlog-surface) 94%, transparent);
+  box-shadow: 0 18px 50px -24px rgba(0, 0, 0, 0.6);
+  transform: translateX(-50%);
+}
+
+.image-lightbox-zoom {
+  min-width: 44px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--growlog-ink);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.image-lightbox-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--growlog-line);
+}
+
+.image-lightbox-hint {
+  position: absolute;
+  bottom: 5px;
+  left: 50%;
+  margin: 0;
+  color: var(--growlog-faint);
+  font-size: 10px;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .image-lightbox-stage {
+    padding: 12px;
+  }
+
+  .image-lightbox-controls {
+    bottom: 34px;
+  }
+
+  .image-lightbox-hint {
+    bottom: 14px;
+  }
+}

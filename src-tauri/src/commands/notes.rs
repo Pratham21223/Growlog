@@ -118,12 +118,8 @@ pub fn create_note(
 
 #[tauri::command]
 pub fn read_note(state: State<'_, AppState>, id: String) -> Result<NoteDetail, AppError> {
-    let connection = state
-        .db
-        .lock()
-        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
     let vault_path = vault_path(&state)?;
-    notes::read_note(&connection, &vault_path, &id)
+    notes::read_note(&state.db, &vault_path, &id)
 }
 
 #[tauri::command]

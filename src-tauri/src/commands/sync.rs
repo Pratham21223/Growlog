@@ -2,7 +2,7 @@ use tauri::{Manager, State};
 
 use crate::error::AppError;
 use crate::state::AppState;
-use crate::sync::protocol::{SyncConflictSummary, SyncStatus};
+use crate::sync::protocol::SyncStatus;
 
 #[tauri::command]
 pub fn get_sync_status(app: tauri::AppHandle, state: State<'_, AppState>) -> SyncStatus {
@@ -42,25 +42,4 @@ pub fn sync_now(app: tauri::AppHandle) -> Result<(), AppError> {
     }
     state.sync.wake();
     Ok(())
-}
-
-#[tauri::command]
-pub fn list_sync_conflicts(
-    state: State<'_, AppState>,
-    limit: Option<i64>,
-) -> Result<Vec<SyncConflictSummary>, AppError> {
-    let connection = state
-        .db
-        .lock()
-        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
-    crate::sync::store::list_conflicts(&connection, limit.unwrap_or(20))
-}
-
-#[tauri::command]
-pub fn clear_sync_conflicts(state: State<'_, AppState>) -> Result<usize, AppError> {
-    let connection = state
-        .db
-        .lock()
-        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
-    crate::sync::store::clear_conflicts(&connection)
 }

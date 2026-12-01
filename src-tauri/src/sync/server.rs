@@ -250,12 +250,12 @@ fn process_sync(
         status.role = "server".to_string();
     });
     state.sync.emit_status(app);
-    if summary.applied > 0 || summary.conflicts > 0 {
+    if summary.applied > 0 {
         let _ = app.emit(
             SYNC_UPDATED_EVENT,
             json!({
                 "applied": summary.applied,
-                "conflicts": summary.conflicts,
+                "conflicts": 0,
             }),
         );
         // The sync event only reaches the webview that owns the server. Emit

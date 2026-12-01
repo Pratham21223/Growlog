@@ -1,11 +1,14 @@
 use std::fs;
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
+#[cfg(mobile)]
+use tauri::Emitter;
 use walkdir::WalkDir;
 
 use crate::db::repositories::scopes as scope_repo;
@@ -707,15 +710,24 @@ fn import_markdown_file(
 
 fn show_note(app: &AppHandle, note_id: &str) {
     #[cfg(desktop)]
-    if let Err(error) = crate::commands::windows::show_main_window(app) {
-        tracing::warn!("could not show main window for opened note: {error}");
+    {
+        if let Err(error) = crate::commands::windows::open_note_in_window(app, note_id) {
+            tracing::warn!("could not open the requested note: {error}");
+        }
     }
-    let _ = app.emit("growlog:open-note", note_id);
+    #[cfg(mobile)]
+    {
+        if let Err(error) = crate::commands::windows::show_main_window(app) {
+            tracing::warn!("could not show main window for opened note: {error}");
+        }
+        let _ = app.emit("growlog:open-note", note_id);
+    }
 }
 
 fn queue_paths(app: &AppHandle, paths: &[PathBuf]) -> Option<String> {
     let state = app.try_state::<AppState>()?;
     let vault_path = state.vault_path.read().ok()?.clone();
+    let ui_ready = state.ui_ready.load(Ordering::Relaxed);
     let connection = state.db.lock().ok()?;
     for path in paths {
         if !is_markdown_path(path) {
@@ -724,7 +736,13 @@ fn queue_paths(app: &AppHandle, paths: &[PathBuf]) -> Option<String> {
         match import_markdown_file(&connection, &vault_path, path) {
             Ok(note_id) => {
                 drop(connection);
-                if let Ok(mut pending) = state.pending_open_note.lock() {
+                // Before the first frontend is mounted the event would be
+                // lost, so keep a handoff for `take_pending_open_note`. Once a
+                // window is ready, deliver directly and leave nothing queued
+                // for a later window to open by accident.
+                if !ui_ready
+                    && let Ok(mut pending) = state.pending_open_note.lock()
+                {
                     *pending = Some(note_id.clone());
                 }
                 show_note(app, &note_id);
@@ -754,6 +772,7 @@ pub fn take_pending_open_note(
     app: AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<Option<String>, AppError> {
+    state.ui_ready.store(true, Ordering::Relaxed);
     if cfg!(mobile) {
         let pending_path = state.paths.app_data_dir.join("pending-open-note.txt");
         if let Ok(value) = fs::read_to_string(&pending_path) {
@@ -800,6 +819,9 @@ pub fn take_pending_open_note(
         .lock()
         .map_err(|_| AppError::new("state", "The open-note lock is poisoned."))?
         .take();
+    // Desktop callers navigate the window that consumed the handoff, so an
+    // extra broadcast here would make a second window open the same note.
+    #[cfg(mobile)]
     if let Some(note_id) = &note_id {
         show_note(&app, note_id);
     }

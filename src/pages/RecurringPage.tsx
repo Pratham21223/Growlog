@@ -224,7 +224,7 @@ function RuleFormDialog({
       open={open}
       onClose={onClose}
       title={rule ? "Edit recurrence" : "New recurring task"}
-      description="Each scheduled date creates an independent task. Missed occurrences carry forward and are never discarded."
+      description="Each scheduled date creates an independent task. Missed occurrences stay on their original date."
       footer={
         <>
           <Button variant="ghost" type="button" onClick={onClose}>
@@ -407,7 +407,7 @@ function StopRuleDialog({
     >
       <p className="text-xs leading-5 text-muted">
         This is the safe alternative to deletion. Historical occurrences and any
-        carried-forward incomplete tasks are preserved.
+        incomplete tasks stay on their original dates.
       </p>
     </Dialog>
   );
@@ -453,7 +453,7 @@ export function RecurringPage() {
   );
 
   return (
-    <div className="mx-auto flex w-full max-w-[920px] flex-col gap-5 px-6 py-5 lg:px-10 lg:py-6">
+    <div className="mx-auto flex w-full max-w-[920px] flex-col gap-5 px-4 py-5 sm:px-6 lg:px-10 lg:py-6">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <button
@@ -499,7 +499,7 @@ export function RecurringPage() {
         <EmptyState
           icon={<CalendarClock className="h-4 w-4" />}
           title="No recurring tasks yet"
-          body="Start with a daily practice, a weekday habit, or a weekly review. Missed occurrences will carry forward automatically."
+          body="Start with a daily practice, a weekday habit, or a weekly review. Missed occurrences stay on their scheduled date in the calendar."
           action={
             <Button
               variant="primary"

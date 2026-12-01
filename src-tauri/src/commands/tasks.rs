@@ -33,7 +33,7 @@ pub fn list_tasks_for_date(
         .db
         .lock()
         .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
-    tasks::list_for_date(&connection, &date, &today_local())
+    tasks::list_for_date(&connection, &date)
 }
 
 fn validate_range(start: &str, end: &str) -> Result<(), AppError> {
@@ -69,7 +69,7 @@ pub fn search_tasks(
         .db
         .lock()
         .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
-    tasks::search(&connection, query, limit.unwrap_or(20), &today_local())
+    tasks::search(&connection, query, limit.unwrap_or(20))
 }
 
 #[tauri::command]
@@ -83,7 +83,7 @@ pub fn list_tasks_range(
         .db
         .lock()
         .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
-    tasks::list_range(&connection, &start, &end, &today_local())
+    tasks::list_range(&connection, &start, &end)
 }
 
 #[tauri::command]
@@ -97,7 +97,7 @@ pub fn get_calendar_range(
         .db
         .lock()
         .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
-    tasks::summary_range(&connection, &start, &end, &today_local())
+    tasks::summary_range(&connection, &start, &end)
 }
 
 #[tauri::command]

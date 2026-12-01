@@ -297,17 +297,8 @@ async fn sync_once(
             status.message = format!("Some changes were rejected by {}", server.name);
         } else {
             status.state = "synced".to_string();
-            status.message = if applied > 0 || summary.conflicts > 0 {
-                format!(
-                    "Synced with {} · {} update(s){}",
-                    server.name,
-                    applied,
-                    if summary.conflicts > 0 {
-                        format!(" · {} conflict(s) preserved", summary.conflicts)
-                    } else {
-                        String::new()
-                    }
-                )
+            status.message = if applied > 0 {
+                format!("Synced with {} · {} update(s)", server.name, applied)
             } else {
                 format!("Synced with {} · everything is up to date", server.name)
             };
@@ -315,12 +306,12 @@ async fn sync_once(
     });
     controller.emit_status(app);
 
-    if applied > 0 || summary.conflicts > 0 {
+    if applied > 0 {
         let _ = app.emit(
             SYNC_UPDATED_EVENT,
             serde_json::json!({
                 "applied": applied,
-                "conflicts": summary.conflicts,
+                "conflicts": 0,
             }),
         );
         let _ = app.emit(

@@ -8,6 +8,7 @@ import {
 } from "react";
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   CalendarDays,
   Boxes,
@@ -44,6 +45,7 @@ import { NamePrompt } from "@/components/NamePrompt";
 import { WindowBar } from "@/components/WindowBar";
 import { MobileScrollRail } from "@/components/MobileScrollRail";
 import { isMobile } from "@/lib/platform";
+import { cycleFontScale } from "@/lib/appearance";
 
 const CalendarPage = lazy(() =>
   import("@/pages/CalendarPage").then((module) => ({
@@ -79,6 +81,9 @@ const queryClient = new QueryClient({
     queries: {
       retry: 1,
       staleTime: 15_000,
+      // Release inactive query data sooner. Without this, every page and
+      // search the user visits stays cached for the default five minutes.
+      gcTime: 60_000,
       refetchOnWindowFocus: false,
     },
   },
@@ -86,6 +91,17 @@ const queryClient = new QueryClient({
 
 const NAME_KEY = "growlog-user-name";
 const SIDEBAR_KEY = "growlog-sidebar-open";
+const TITLE_EVENT = "growlog:window-title";
+
+const PAGE_TITLES: Record<PageKey, string> = {
+  today: "Today",
+  calendar: "Calendar",
+  activity: "Activity",
+  vault: "Vault",
+  scopes: "Scopes",
+  recurring: "Recurring",
+  settings: "Settings",
+};
 
 const NAV_ITEMS: {
   key: PageKey;
@@ -278,11 +294,17 @@ function Shell() {
   const queryClient = useQueryClient();
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchShortcut, setSearchShortcut] = useState(getSearchShortcut);
+  const [detailTitle, setDetailTitle] = useState("");
   const [name, setName] = useState(
     () => localStorage.getItem(NAME_KEY)?.trim() ?? "",
   );
   const [sidebarOpen, setSidebarOpen] = useState(
     () => !isMobile && localStorage.getItem(SIDEBAR_KEY) !== "0",
+  );
+  // Narrow desktop windows (e.g. side-by-side multitasking) use the same
+  // overlay sidebar as mobile so the page keeps its full width.
+  const [narrow, setNarrow] = useState(
+    () => !isMobile && window.innerWidth < 860,
   );
   const closeSearch = useCallback(() => setSearchOpen(false), []);
   const { pushToast } = useToast();
@@ -299,6 +321,41 @@ function Shell() {
       return !open;
     });
   }, []);
+
+  const windowTitle = detailTitle || PAGE_TITLES[page] || "Growlog";
+  const overlaySidebar = isMobile || narrow;
+
+  useEffect(() => {
+    if (isMobile) return;
+    const query = window.matchMedia("(max-width: 859px)");
+    const update = () => {
+      setNarrow(query.matches);
+      if (query.matches) setSidebarOpen(false);
+    };
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+
+  useEffect(() => {
+    setDetailTitle("");
+  }, [page]);
+
+  useEffect(() => {
+    const onTitle = (event: Event) => {
+      const value = (event as CustomEvent<string>).detail;
+      setDetailTitle(typeof value === "string" ? value.trim() : "");
+    };
+    window.addEventListener(TITLE_EVENT, onTitle);
+    return () => window.removeEventListener(TITLE_EVENT, onTitle);
+  }, []);
+
+  useEffect(() => {
+    document.title = `${windowTitle} — Growlog`;
+    void getCurrentWindow()
+      .setTitle(document.title)
+      .catch(() => undefined);
+  }, [windowTitle]);
 
   useEffect(() => {
     let disposed = false;
@@ -332,6 +389,18 @@ function Shell() {
       void unlisten.then((dispose) => dispose());
       void unlistenRoute.then((dispose) => dispose());
     };
+  }, []);
+
+  useEffect(() => {
+    if (isMobile) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      if (event.deltaY === 0) return;
+      event.preventDefault();
+      cycleFontScale(event.deltaY < 0 ? 1 : -1);
+    };
+    window.addEventListener("wheel", onWheel, { passive: false });
+    return () => window.removeEventListener("wheel", onWheel);
   }, []);
 
   useEffect(() => {
@@ -515,18 +584,13 @@ function Shell() {
   }, [queryClient]);
 
   return (
-    <div
-      className={cn(
-        "window-shell flex h-full min-h-0 flex-col bg-transparent",
-        isMobile ? "p-0" : "p-1.5",
-      )}
-    >
+    <div className="window-shell flex h-full min-h-0 flex-col bg-transparent">
       <div
         className={cn(
           "window-frame flex min-h-0 flex-1 flex-col overflow-hidden bg-canvas",
           isMobile
             ? "rounded-none border-0 shadow-none"
-            : "rounded-2xl border border-line/70 shadow-[0_24px_80px_-24px_rgba(0,0,0,0.6)]",
+            : "rounded-2xl border border-line/70",
         )}
       >
         {isMobile ? (
@@ -557,10 +621,11 @@ function Shell() {
           <WindowBar
             sidebarOpen={sidebarOpen}
             onToggleSidebar={toggleSidebar}
+            title={windowTitle}
           />
         )}
         <div className="relative flex min-h-0 flex-1">
-          {isMobile && sidebarOpen ? (
+          {overlaySidebar && sidebarOpen ? (
             <button
               type="button"
               aria-label="Close menu"
@@ -573,11 +638,16 @@ function Shell() {
             aria-hidden={!sidebarOpen}
             className={cn(
               "min-h-0 shrink-0 overflow-hidden",
-              isMobile
-                ? "fixed inset-y-0 left-0 z-40 w-[248px] bg-canvas shadow-2xl transition-transform duration-200 ease-out"
+              overlaySidebar
+                ? cn(
+                    "fixed z-40 w-[min(82vw,280px)] bg-canvas shadow-2xl transition-transform duration-200 ease-out",
+                    isMobile
+                      ? "inset-y-0 pb-[env(safe-area-inset-bottom)]"
+                      : "inset-y-9",
+                  )
                 : "transition-[width] duration-200 ease-out",
-              isMobile && !sidebarOpen && "pointer-events-none -translate-x-full",
-              !isMobile && (sidebarOpen ? "w-[248px]" : "w-0"),
+              overlaySidebar && !sidebarOpen && "pointer-events-none -translate-x-full",
+              !overlaySidebar && (sidebarOpen ? "w-[248px]" : "w-0"),
             )}
           >
             <Sidebar
@@ -586,11 +656,11 @@ function Shell() {
               name={name}
               searchShortcut={searchShortcut}
               onNavigate={() => {
-                if (isMobile) setSidebarOpen(false);
+                if (overlaySidebar) setSidebarOpen(false);
               }}
             />
           </div>
-          {sidebarOpen && !isMobile ? (
+          {sidebarOpen && !overlaySidebar ? (
             <button
               type="button"
               onClick={toggleSidebar}
@@ -610,7 +680,7 @@ function Shell() {
           >
             <Suspense
               fallback={
-                <div className="mx-auto w-full max-w-[900px] px-6 py-8">
+                <div className="mx-auto w-full max-w-[900px] px-4 py-8 sm:px-6">
                   <Spinner />
                 </div>
               }

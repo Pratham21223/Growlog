@@ -711,36 +711,9 @@ fn normalize_remote_payload(change: &SyncChange) -> Value {
     data
 }
 
-fn journal_conflict(
-    connection: &Connection,
-    change: &SyncChange,
-    local: &CurrentEntity,
-) -> Result<(), AppError> {
-    let local_payload = serde_json::to_string(&local.payload)
-        .map_err(|error| AppError::new("sync", error.to_string()))?;
-    let remote_payload = serde_json::to_string(&normalize_remote_payload(change))
-        .map_err(|error| AppError::new("sync", error.to_string()))?;
-    connection.execute(
-        "INSERT INTO sync_conflicts
-            (id, entity_type, entity_id, local_revision, remote_revision,
-             local_payload, remote_payload, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![
-            uuid::Uuid::now_v7().to_string(),
-            change.entity_type,
-            change.entity_id,
-            local.revision,
-            change.revision,
-            local_payload,
-            remote_payload,
-            now_utc()
-        ],
-    )?;
-    Ok(())
-}
-
 /// Deterministic winner for concurrent edits: newest timestamp, then the
-/// lexicographically greatest change id. Both devices compare the same values.
+/// lexicographically greatest change id. The losing version is discarded so
+/// devices always converge on the most recently updated record.
 fn incoming_wins(change: &SyncChange, local: &CurrentEntity) -> bool {
     let local_time = payload_updated_at(&local.payload);
     match change.updated_at.cmp(&local_time) {
@@ -748,91 +721,6 @@ fn incoming_wins(change: &SyncChange, local: &CurrentEntity) -> bool {
         std::cmp::Ordering::Less => false,
         std::cmp::Ordering::Equal => change.id > local.change_id,
     }
-}
-
-fn create_conflict_copy(
-    connection: &Connection,
-    vault_path: &Path,
-    title: &str,
-    scope_id: Option<&str>,
-    body: &str,
-) -> Result<(), AppError> {
-    let folder = match scope_id {
-        Some(id) => scope_repo::find_by_id(connection, id)?
-            .map(|scope| scope.slug)
-            .unwrap_or_else(|| "Notes".to_string()),
-        None => "Notes".to_string(),
-    };
-    let directory = vault_path.join(&folder);
-    fs::create_dir_all(&directory)
-        .map_err(|error| AppError::io("Cannot create the conflict-note folder", error))?;
-    let base = scope_domain::slugify(title);
-    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
-    let mut relative = format!("{folder}/{base}-conflict-{stamp}.md");
-    for suffix in 2..1000 {
-        if !vault_path.join(&relative).exists() {
-            break;
-        }
-        relative = format!("{folder}/{base}-conflict-{stamp}-{suffix}.md");
-    }
-    let id = uuid::Uuid::now_v7().to_string();
-    let now = now_utc();
-    let conflict_title = format!("{title} (conflict {stamp})");
-    let scope_slug = match scope_id {
-        Some(id) => scope_repo::find_by_id(connection, id)?.map(|scope| scope.slug),
-        None => None,
-    };
-    note_service::write_synced_note(
-        vault_path,
-        &id,
-        &conflict_title,
-        scope_slug.as_deref(),
-        &now,
-        &now,
-        false,
-        body,
-        &relative,
-    )?;
-    connection.execute(
-        "INSERT INTO notes
-            (id, title, scope_id, file_path, state, created_at, updated_at, file_modified_at, rev)
-         VALUES (?1, ?2, ?3, ?4, 'active', ?5, ?5, ?6, 1)",
-        params![
-            id,
-            conflict_title,
-            scope_id,
-            relative,
-            now,
-            fs::metadata(vault_path.join(&relative))
-                .ok()
-                .and_then(|metadata| metadata.modified().ok())
-                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|duration| duration.as_millis() as i64)
-        ],
-    )?;
-    connection.execute("DELETE FROM notes_fts WHERE note_id = ?1", [&id])?;
-    connection.execute(
-        "INSERT INTO notes_fts (note_id, title, content) VALUES (?1, ?2, ?3)",
-        params![id, conflict_title, body],
-    )?;
-    Ok(())
-}
-
-fn preserve_note_conflict(
-    connection: &Connection,
-    vault_path: &Path,
-    payload: &Value,
-) -> Result<(), AppError> {
-    let title = payload
-        .get("title")
-        .and_then(Value::as_str)
-        .unwrap_or("Untitled note");
-    let scope_id = payload.get("scopeId").and_then(Value::as_str);
-    let body = payload.get("body").and_then(Value::as_str).unwrap_or("");
-    if body.is_empty() && payload.get("filePath").and_then(Value::as_str).is_none() {
-        return Ok(());
-    }
-    create_conflict_copy(connection, vault_path, title, scope_id, body)
 }
 
 fn ensure_scope_id(connection: &Connection, value: Option<&str>) -> Option<String> {
@@ -1674,16 +1562,13 @@ fn transaction_apply(
                 apply_delete(&transaction, vault_path, change, &change.data)?;
                 return Ok("applied");
             }
-            let wins = incoming_wins(change, &current);
-            journal_conflict(&transaction, change, &current)?;
-            if wins {
-                if change.entity_type == "note" {
-                    preserve_note_conflict(&transaction, vault_path, &current.payload)?;
-                }
+            // Concurrent delete/edit: keep whichever side has the newest
+            // updatedAt. The losing version is dropped, never copied.
+            if incoming_wins(change, &current) {
                 apply_delete(&transaction, vault_path, change, &change.data)?;
                 return Ok("applied");
             }
-            return Ok("conflict");
+            return Ok("ignored");
         }
 
         let Some(current) = current else {
@@ -1720,18 +1605,13 @@ fn transaction_apply(
         }
 
         let wins = incoming_wins(change, &current);
-        journal_conflict(&transaction, change, &current)?;
         if wins {
-            if change.entity_type == "note" {
-                preserve_note_conflict(&transaction, vault_path, &current.payload)?;
-            }
             apply_upsert(&transaction, vault_path, change, &change.data)?;
             Ok("applied")
         } else {
-            if change.entity_type == "note" {
-                preserve_note_conflict(&transaction, vault_path, &data)?;
-            }
-            Ok("conflict")
+            // The local record has the newer updatedAt, so the remote edit is
+            // discarded and the local value stays authoritative.
+            Ok("ignored")
         }
     })();
 
@@ -1808,19 +1688,12 @@ pub fn apply_changes(
         if duplicate {
             continue;
         }
-        let conflicts_before = count_conflicts(connection);
         match transaction_apply(connection, vault_path, change) {
-            Ok(outcome) => {
-                if count_conflicts(connection) > conflicts_before {
-                    summary.conflicts += 1;
-                }
-                match outcome {
-                    "applied" => summary.applied += 1,
-                    "merged" => summary.merged += 1,
-                    "conflict" => {}
-                    _ => {}
-                }
-            }
+            Ok(outcome) => match outcome {
+                "applied" => summary.applied += 1,
+                "merged" => summary.merged += 1,
+                _ => {}
+            },
             Err(error) => {
                 tracing::warn!(
                     change = %change.id,
@@ -2124,7 +1997,7 @@ mod tests {
     }
 
     #[test]
-    fn concurrent_edits_converge_and_are_preserved_in_the_conflict_journal() {
+    fn concurrent_edits_converge_to_the_newest_updated_at() {
         let (mut left, mut right, left_vault, right_vault) = two_devices();
         let today = crate::time::today_local();
         let task = crate::db::repositories::tasks::create(&left, "Original", None, &today, 0)
@@ -2156,7 +2029,7 @@ mod tests {
             &mut left,
             left_vault.path(),
         );
-        assert_eq!(left_to_right.conflicts + right_to_left.conflicts, 2);
+        assert_eq!(left_to_right.conflicts + right_to_left.conflicts, 0);
 
         let left_title: String = left
             .query_row("SELECT title FROM tasks WHERE id = ?1", [&task.id], |row| {
@@ -2170,7 +2043,7 @@ mod tests {
             .expect("right title");
         assert_eq!(left_title, right_title, "both devices converge");
         assert!(left_title == "Left edit" || left_title == "Right edit");
-        assert_eq!(count_conflicts(&left), 1);
-        assert_eq!(count_conflicts(&right), 1);
+        assert_eq!(count_conflicts(&left), 0);
+        assert_eq!(count_conflicts(&right), 0);
     }
 }

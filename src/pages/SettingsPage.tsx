@@ -15,13 +15,11 @@ import {
   WifiOff,
 } from "lucide-react";
 import {
-  clearSyncConflicts,
   createBackup,
   deleteBackup,
   getSettings,
   getSyncStatus,
   listBackups,
-  listSyncConflicts,
   restartApp,
   restoreBackup,
   setAutostart,
@@ -37,6 +35,7 @@ import { useTheme, type ThemePreference } from "@/lib/theme";
 import {
   applyFontScale,
   FONT_SCALES,
+  FONT_SCALE_EVENT,
   storedFontScale,
 } from "@/lib/appearance";
 import { useToast } from "@/lib/toast";
@@ -98,6 +97,15 @@ export function SettingsPage({
 
   useEffect(() => setNameDraft(name), [name]);
 
+  useEffect(() => {
+    const onScaleChange = (event: Event) => {
+      const value = (event as CustomEvent<number>).detail;
+      if (Number.isFinite(value)) setFontScale(value);
+    };
+    window.addEventListener(FONT_SCALE_EVENT, onScaleChange);
+    return () => window.removeEventListener(FONT_SCALE_EVENT, onScaleChange);
+  }, []);
+
   const settingsQuery = useQuery({
     queryKey: ["settings"],
     queryFn: getSettings,
@@ -110,12 +118,6 @@ export function SettingsPage({
     queryKey: ["sync-status"],
     queryFn: getSyncStatus,
     refetchInterval: 4_000,
-    retry: 0,
-  });
-  const conflictsQuery = useQuery({
-    queryKey: ["sync-conflicts"],
-    queryFn: () => listSyncConflicts(10),
-    refetchInterval: 15_000,
     retry: 0,
   });
   const backupMutation = useMutation({
@@ -166,15 +168,7 @@ export function SettingsPage({
     },
     onError: (cause) => pushToast(errorMessage(cause), "error"),
   });
-  const clearConflictsMutation = useMutation({
-    mutationFn: clearSyncConflicts,
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["sync-conflicts"] });
-      void queryClient.invalidateQueries({ queryKey: ["sync-status"] });
-      pushToast("Sync conflict journal cleared.", "success");
-    },
-    onError: (cause) => pushToast(errorMessage(cause), "error"),
-  });
+
   const autostartMutation = useMutation({
     mutationFn: (enabled: boolean) => setAutostart(enabled),
     onSuccess: (enabled) => {
@@ -384,46 +378,7 @@ export function SettingsPage({
               </div>
             ) : null}
 
-            {conflictsQuery.data && conflictsQuery.data.length > 0 ? (
-              <div className="border-t border-line">
-                <div className="flex items-center justify-between gap-2 px-5 py-3">
-                  <div>
-                    <div className="text-xs font-medium text-ink">
-                      Concurrent edits preserved
-                    </div>
-                    <p className="mt-0.5 text-[10px] leading-4 text-faint">
-                      Note conflicts are kept as separate Markdown copies. Other
-                      records keep the newest version while the other edit stays in
-                      this journal.
-                    </p>
-                  </div>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    loading={clearConflictsMutation.isPending}
-                    onClick={() => clearConflictsMutation.mutate()}
-                  >
-                    Clear
-                  </Button>
-                </div>
-                {conflictsQuery.data.map((conflict) => (
-                  <div
-                    key={conflict.id}
-                    className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-5 py-2.5 text-[11px]"
-                  >
-                    <span className="font-medium capitalize text-ink">
-                      {conflict.entityType}
-                    </span>
-                    <span className="font-mono text-[10px] text-faint">
-                      revisions {conflict.localRevision} / {conflict.remoteRevision}
-                    </span>
-                    <span className="text-[10px] text-faint">
-                      {formatBackupDate(conflict.createdAt)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            ) : null}
+
 
             <div className="flex justify-end border-t border-line bg-surface-2/30 px-5 py-2.5">
               <Button
@@ -658,7 +613,7 @@ export function SettingsPage({
               <div className="px-5 py-4">
                 <h2 className="text-sm font-semibold text-ink">Spotlight search</h2>
                 <p className="mt-1 text-xs leading-5 text-muted">
-                  Search notes, tasks, and pages from anywhere in Growlog.
+                  Search anything from anywhere in Growlog.
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3">

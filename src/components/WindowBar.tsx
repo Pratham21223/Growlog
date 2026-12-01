@@ -15,9 +15,11 @@ import { cn } from "@/lib/utils";
 export function WindowBar({
   sidebarOpen,
   onToggleSidebar,
+  title,
 }: {
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
+  title?: string;
 }) {
   const [maximized, setMaximized] = useState(false);
   const appWindow = getCurrentWindow();
@@ -85,7 +87,7 @@ export function WindowBar({
       }}
       className="flex h-9 shrink-0 items-center justify-between border-b border-line/70 bg-surface/60 pl-1.5"
     >
-      <div className="flex h-full items-center gap-1.5">
+      <div className="flex h-full min-w-0 items-center gap-1.5">
         <button
           type="button"
           onClick={onToggleSidebar}
@@ -111,9 +113,9 @@ export function WindowBar({
         </button>
         <span
           data-tauri-drag-region
-          className="text-[10px] font-medium uppercase tracking-[0.18em] text-faint"
+          className="min-w-0 max-w-[280px] truncate text-[10px] font-medium uppercase tracking-[0.18em] text-faint"
         >
-          Growlog
+          {title ?? "Growlog"}
         </span>
       </div>
       <div className="flex h-full items-stretch">

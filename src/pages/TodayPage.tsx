@@ -48,16 +48,15 @@ export function TodayPage({ name }: { name: string }) {
   const pendingToday = payload?.tasks.filter((task) => !task.completedAt) ?? [];
   const completedToday = useMemo(() => {
     const scheduled = payload?.tasks.filter((task) => task.completedAt) ?? [];
-    const carried = payload?.completedToday ?? [];
+    const completedElsewhere = payload?.completedToday ?? [];
     const seen = new Set<string>();
-    return [...scheduled, ...carried].filter((task) => {
+    return [...scheduled, ...completedElsewhere].filter((task) => {
       if (seen.has(task.id)) return false;
       seen.add(task.id);
       return true;
     });
   }, [payload]);
-  const carried = payload?.carried ?? [];
-  const stats = payload?.stats ?? { total: 0, completed: 0, pending: 0, carried: 0 };
+  const stats = payload?.stats ?? { total: 0, completed: 0, pending: 0 };
   const busyId = toggle.isPending ? toggle.variables?.id ?? null : null;
 
   const focusComposer = useCallback(() => {
@@ -191,9 +190,7 @@ export function TodayPage({ name }: { name: string }) {
         </div>
       ) : (
         <>
-          {pendingToday.length === 0 &&
-          carried.length === 0 &&
-          completedToday.length === 0 ? (
+          {pendingToday.length === 0 && completedToday.length === 0 ? (
             <TaskEmptyState onFocus={focusComposer} />
           ) : null}
 
@@ -202,22 +199,6 @@ export function TodayPage({ name }: { name: string }) {
             subtitle="Tasks planned for this date."
             progress={{ completed: stats.completed, total: stats.total }}
             tasks={pendingToday}
-            onToggle={toggleTask}
-            onEdit={setEditing}
-            onDelete={setDeleting}
-            busyId={busyId}
-            onReorder={(ids) => reorder.mutate(ids)}
-          />
-
-          <TaskSection
-            title="Past Due"
-            subtitle="Preserve the original date; complete them whenever you can."
-            tasks={carried}
-            empty={
-              pendingToday.length === 0
-                ? "No overdue work. The day starts clean."
-                : undefined
-            }
             onToggle={toggleTask}
             onEdit={setEditing}
             onDelete={setDeleting}

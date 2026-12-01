@@ -8,7 +8,6 @@ import {
   Download,
   FilePlus2,
   FileText,
-  Folder,
   Lock,
   NotebookPen,
   Pin,
@@ -48,12 +47,15 @@ import {
   Input,
   Spinner,
 } from "@/components/ui";
-import {
-  WysiwygEditor,
-  type WysiwygEditorHandle,
-} from "@/components/WysiwygEditor";
+import { lazy, Suspense } from "react";
+import type { WysiwygEditorHandle } from "@/components/WysiwygEditor";
+
+const WysiwygEditor = lazy(() =>
+  import("@/components/WysiwygEditor").then((module) => ({
+    default: module.WysiwygEditor,
+  })),
+);
 import { ScopeSelect } from "@/components/ScopeSelect";
-import { ScopeIcon } from "@/components/ScopeIcon";
 import { SelectMenu } from "@/components/SelectMenu";
 import { SearchSnippet } from "@/components/SearchSnippet";
 import { ImportNotesDialog } from "@/components/ImportNotesDialog";
@@ -600,7 +602,7 @@ function NewNotePage({ scopeId }: { scopeId: string | null }) {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="shrink-0 border-b border-line/70 bg-canvas">
-        <div className="mx-auto flex w-full max-w-[920px] items-center justify-between gap-3 px-6 py-3 lg:px-8">
+        <div className="mx-auto flex w-full max-w-[920px] items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
           <button
             type="button"
             onClick={() => {
@@ -617,7 +619,7 @@ function NewNotePage({ scopeId }: { scopeId: string | null }) {
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-[920px] flex-col px-6 pb-20 pt-6 lg:px-8 lg:pt-8">
+        <div className="mx-auto flex w-full max-w-[920px] flex-col px-4 pb-20 pt-6 sm:px-6 lg:px-8 lg:pt-8">
           <input
             ref={titleRef}
             value={title}
@@ -637,13 +639,15 @@ function NewNotePage({ scopeId }: { scopeId: string | null }) {
           />
           <hr className="mt-5 border-0 border-t border-line/70" />
           <div className="mt-6">
-            <WysiwygEditor
-              defaultValue=""
-              resetKey="new-note"
-              className="vault-note-editor"
-              onChange={setBody}
-              placeholder="Start writing…"
-            />
+            <Suspense fallback={<div className="px-4 py-8"><Spinner label="Loading editor…" /></div>}>
+              <WysiwygEditor
+                defaultValue=""
+                resetKey="new-note"
+                className="vault-note-editor"
+                onChange={setBody}
+                placeholder="Start writing…"
+              />
+            </Suspense>
           </div>
           {error ? (
             <p className="mt-3 rounded-xl border border-danger/25 bg-danger/5 px-3 py-2 text-xs text-danger">
@@ -692,6 +696,19 @@ function NoteEditorPage({
     queryKey: ["notes", "detail", id],
     queryFn: () => readNote(id),
   });
+  const loadedTitle = detailQuery.data?.note?.title?.trim() ?? "";
+
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent("growlog:window-title", { detail: loadedTitle }),
+    );
+    return () => {
+      window.dispatchEvent(
+        new CustomEvent("growlog:window-title", { detail: "" }),
+      );
+    };
+  }, [loadedTitle]);
+
   const scopesQuery = useQuery({
     queryKey: ["scopes"],
     queryFn: () => listScopes(),
@@ -843,16 +860,58 @@ function NoteEditorPage({
   dirtyRef.current = dirty;
   currentNoteIdRef.current = id;
 
+  // Locking or unlocking changes ProseMirror's editable state, and locking also
+  // saves the note. Either can make the note scroll container jump back to the
+  // top, so hold the reading position for a beat while the editor settles.
+  // A real wheel/touch scroll cancels the guard immediately.
+  const toggleEditing = useCallback(() => {
+    const container = noteScrollRef.current;
+    const top = container?.scrollTop ?? 0;
+    if (container) {
+      const started = performance.now();
+      let cancelled = false;
+      const cancel = () => {
+        cancelled = true;
+        window.removeEventListener("wheel", cancel, true);
+        window.removeEventListener("touchstart", cancel, true);
+      };
+      const restore = () => {
+        if (cancelled) return;
+        const current = noteScrollRef.current;
+        if (current && Math.abs(current.scrollTop - top) > 1) {
+          current.scrollTop = top;
+        }
+        if (performance.now() - started < 800) {
+          requestAnimationFrame(restore);
+        } else {
+          cancel();
+        }
+      };
+      window.addEventListener("wheel", cancel, true);
+      window.addEventListener("touchstart", cancel, true);
+      requestAnimationFrame(restore);
+    }
+    if (editing) save(false, true);
+    setEditing((value) => !value);
+  }, [editing, save]);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const key = event.key.toLowerCase();
+      if (key === "s") {
         event.preventDefault();
         save();
+        return;
+      }
+      if (key === "l") {
+        event.preventDefault();
+        toggleEditing();
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [body, modifiedAt, saving, title]);
+  }, [body, modifiedAt, saving, title, toggleEditing]);
 
   // Short debounce plus a periodic flush: fast typing should not leave edits
   // unsaved for long, even while the debounce keeps being reset.
@@ -1026,14 +1085,14 @@ function NoteEditorPage({
 
   if (detailQuery.isLoading) {
     return (
-      <div className="mx-auto w-full max-w-[1000px] px-6 py-8">
+      <div className="mx-auto w-full max-w-[1000px] px-4 py-8 sm:px-6">
         <Spinner label="Opening note…" />
       </div>
     );
   }
   if (detailQuery.error || !detailQuery.data) {
     return (
-      <div className="mx-auto flex w-full max-w-[800px] flex-col gap-4 px-6 py-8">
+      <div className="mx-auto flex w-full max-w-[800px] flex-col gap-4 px-4 py-8 sm:px-6">
         <Button variant="ghost" onClick={() => navigate("vault")}>
           <ArrowLeft className="h-4 w-4" /> Back to vault
         </Button>
@@ -1046,13 +1105,12 @@ function NoteEditorPage({
 
   const note = detailQuery.data.note;
   const scopes = scopesQuery.data ?? [];
-  const activeScope = scopes.find((scope) => scope.id === note.scopeId);
   const missing = detailQuery.data.missing;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="shrink-0 border-b border-line/70 bg-canvas">
-        <div className="mx-auto flex w-full max-w-[920px] items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
+        <div className="mx-auto flex w-full max-w-[920px] flex-wrap items-center justify-between gap-2 px-4 py-3 sm:gap-3 sm:px-6 lg:px-8">
           <button
             type="button"
             onClick={() => navigate("vault")}
@@ -1117,12 +1175,9 @@ function NoteEditorPage({
             <Button
               variant="primary"
               size="sm"
-              onClick={() => {
-                if (editing) save(false, true);
-                setEditing((value) => !value);
-              }}
+              onClick={toggleEditing}
               aria-label={editing ? "Lock note" : "Unlock note"}
-              title={editing ? "Lock note" : "Unlock note"}
+              title={editing ? "Lock note (Ctrl+L)" : "Unlock note (Ctrl+L)"}
               className="h-8 w-8 px-0"
             >
               {editing ? (
@@ -1173,24 +1228,23 @@ function NoteEditorPage({
 
           <div className="flex flex-wrap items-start justify-between gap-4">
                 <div className="min-w-0 flex-1">
-                  {editing ? (
-                    <input
-                      value={title}
-                      onChange={(event) => {
-                        setTitle(event.target.value);
-                        setDirty(true);
-                        setError(null);
-                      }}
-                      maxLength={200}
-                      aria-label="Note title"
-                      className="w-full border-0 bg-transparent text-[36px] font-semibold leading-[1.12] tracking-[-0.035em] text-ink outline-none placeholder:text-faint sm:text-[40px]"
-                      placeholder="Note title"
-                    />
-                  ) : (
-                    <h1 className="text-[36px] font-semibold leading-[1.12] tracking-[-0.035em] text-ink sm:text-[40px]">
-                      {title.trim() || "Untitled note"}
-                    </h1>
-                  )}
+                  <input
+                    value={title}
+                    onChange={(event) => {
+                      setTitle(event.target.value);
+                      setDirty(true);
+                      setError(null);
+                    }}
+                    readOnly={!editing}
+                    tabIndex={editing ? undefined : -1}
+                    maxLength={200}
+                    aria-label="Note title"
+                    className={cn(
+                      "w-full border-0 bg-transparent text-[30px] font-semibold leading-[1.12] tracking-[-0.035em] text-ink outline-none placeholder:text-faint sm:text-[40px]",
+                      !editing && "cursor-default",
+                    )}
+                    placeholder="Note title"
+                  />
                   <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-faint">
                     <span>Updated {formatTimestamp(note.updatedAt)}</span>
                     {note.state === "archived" ? (
@@ -1212,42 +1266,27 @@ function NoteEditorPage({
                     {missing ? <Badge tone="danger">File missing</Badge> : null}
                   </div>
                 </div>
-                {editing ? (
-                  <ScopeSelect
-                    scopes={scopes}
-                    value={note.scopeId ?? ""}
-                    onChange={(scopeId) => {
-                      if (dirty) {
-                        pushToast("Save the note before moving it.", "error");
-                        return;
-                      }
-                      moveMutation.mutate(scopeId || null);
-                    }}
-                    disabled={dirty || moveMutation.isPending}
-                    ariaLabel="Note scope"
-                    className="mt-1 w-[176px] shrink-0"
-                  />
-                ) : (
-                  <span className="mt-1 inline-flex h-8 shrink-0 items-center gap-2 rounded-lg border border-line bg-canvas px-2.5 text-[11px] font-medium text-muted">
-                    {activeScope ? (
-                      <ScopeIcon
-                        icon={activeScope.icon}
-                        color={activeScope.color}
-                        size="sm"
-                        className="h-5 w-5 rounded-md"
-                      />
-                    ) : (
-                      <Folder className="h-3.5 w-3.5 text-faint" />
-                    )}
-                    {activeScope?.name ?? "Default"}
-                  </span>
-                )}
+                <ScopeSelect
+                  scopes={scopes}
+                  value={note.scopeId ?? ""}
+                  onChange={(scopeId) => {
+                    if (dirty) {
+                      pushToast("Save the note before moving it.", "error");
+                      return;
+                    }
+                    moveMutation.mutate(scopeId || null);
+                  }}
+                  disabled={!editing || dirty || moveMutation.isPending}
+                  ariaLabel="Note scope"
+                  className="mt-1 w-full shrink-0 sm:w-[176px]"
+                />
           </div>
 
           <hr className="mt-5 border-0 border-t border-line/70" />
 
           <div ref={noteContentRef} className="mt-6">
-            <WysiwygEditor
+            <Suspense fallback={<div className="px-4 py-8"><Spinner label="Loading editor…" /></div>}>
+              <WysiwygEditor
                 ref={editorRef}
                 defaultValue={body}
                 resetKey={`${id}-${editorKey}`}
@@ -1292,7 +1331,8 @@ function NoteEditorPage({
                   setError(message);
                   pushToast(message, "error");
                 }}
-            />
+              />
+            </Suspense>
           </div>
         </div>
     </div>

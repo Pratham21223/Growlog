@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -573,6 +574,107 @@ pub fn list_touched_on(connection: &Connection, day: &str) -> Result<Vec<NoteSum
 }
 
 pub fn read_note(
+    db: &Mutex<Connection>,
+    vault_path: &Path,
+    id: &str,
+) -> Result<NoteDetail, AppError> {
+    let note = {
+        let connection = db
+            .lock()
+            .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+        find_by_id(&connection, id)?
+            .ok_or_else(|| AppError::new("not_found", "Note not found."))?
+    };
+
+    let absolute = vault_path.join(&note.file_path);
+    if !absolute.is_file() {
+        let viewed = now_utc();
+        let connection = db
+            .lock()
+            .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+        connection.execute(
+            "UPDATE notes SET state = 'missing', updated_at = ?1, last_viewed_at = ?1
+             WHERE id = ?2",
+            params![viewed, id],
+        )?;
+        let note = find_by_id(&connection, id)?.ok_or_else(|| {
+            AppError::new("not_found", "Note not found after missing-file update.")
+        })?;
+        return Ok(NoteDetail {
+            note,
+            body: String::new(),
+            file_modified_at: None,
+            missing: true,
+        });
+    }
+
+    // Read and parse the file without holding the DB lock so other commands
+    // can proceed while disk I/O is in flight.
+    let content = fs::read_to_string(&absolute)
+        .map_err(|error| AppError::io(format!("Cannot read {}", absolute.display()), error))?;
+    let (frontmatter, body) = split_frontmatter(&content);
+    let parsed = parse_frontmatter(frontmatter);
+    if parsed
+        .id
+        .as_deref()
+        .is_some_and(|file_id| file_id != note.id)
+    {
+        return Err(AppError::new(
+            "conflict",
+            "The file's growlog_id does not match this note.",
+        ));
+    }
+
+    let modified = mtime_ms(&absolute);
+    let title = parsed.title.unwrap_or_else(|| note.title.clone());
+    let archived = parsed.archived.unwrap_or(note.state == "archived");
+    let state = if archived { "archived" } else { "active" };
+    let archived_at = if archived {
+        note.archived_at.clone().or_else(|| Some(now_utc()))
+    } else {
+        None
+    };
+
+    let connection = db
+        .lock()
+        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+    let scope_id = if parsed.scope_set {
+        scope_id_for_slug(&connection, parsed.scope_slug.as_deref())?
+    } else {
+        note.scope_id.clone()
+    };
+
+    let changed = modified != note.file_modified_at
+        || title != note.title
+        || scope_id != note.scope_id
+        || state != note.state;
+    if changed {
+        connection.execute(
+            "UPDATE notes
+             SET title = ?1, scope_id = ?2, state = ?3, archived_at = ?4,
+                 file_modified_at = ?5, updated_at = ?6
+             WHERE id = ?7",
+            params![title, scope_id, state, archived_at, modified, now_utc(), id],
+        )?;
+        reindex(&connection, id, &title, body)?;
+    }
+
+    let viewed = now_utc();
+    connection.execute(
+        "UPDATE notes SET last_viewed_at = ?1 WHERE id = ?2",
+        params![viewed, id],
+    )?;
+    let note = find_by_id(&connection, id)?
+        .ok_or_else(|| AppError::new("not_found", "Note not found after refresh."))?;
+    Ok(NoteDetail {
+        note,
+        body: body.to_string(),
+        file_modified_at: modified,
+        missing: false,
+    })
+}
+
+pub fn read_note_locked(
     connection: &Connection,
     vault_path: &Path,
     id: &str,
@@ -658,6 +760,7 @@ pub fn read_note(
     })
 }
 
+
 pub fn save_note(
     connection: &Connection,
     vault_path: &Path,
@@ -738,7 +841,7 @@ pub fn move_note(
     let note =
         find_by_id(connection, id)?.ok_or_else(|| AppError::new("not_found", "Note not found."))?;
     if target_scope_id == note.scope_id.as_deref() {
-        return read_note(connection, vault_path, id);
+        return read_note_locked(connection, vault_path, id);
     }
     let target_scope =
         match target_scope_id {
@@ -827,7 +930,7 @@ pub fn move_note(
         return Err(AppError::from(error));
     }
 
-    read_note(connection, vault_path, id)
+    read_note_locked(connection, vault_path, id)
 }
 
 pub fn set_pinned(
@@ -1473,11 +1576,12 @@ mod tests {
         let vault = tempfile::tempdir().expect("vault");
         let note =
             create_note(&connection, vault.path(), "Title", None, Some("Body")).expect("note");
-        let detail = read_note(&connection, vault.path(), &note.id).expect("read");
+        let db = std::sync::Mutex::new(connection);
+        let detail = read_note(&db, vault.path(), &note.id).expect("read");
         assert_eq!(detail.body.trim(), "Body");
 
         let saved = save_note(
-            &connection,
+            &db.lock().expect("lock"),
             vault.path(),
             &note.id,
             "Better title",
@@ -1492,7 +1596,7 @@ mod tests {
         assert!(content.contains("Body"));
 
         let error = save_note(
-            &connection,
+            &db.lock().expect("lock"),
             vault.path(),
             &note.id,
             "Again",
@@ -1511,11 +1615,13 @@ mod tests {
         let note = create_note(&connection, vault.path(), "External", None, None).expect("note");
         let path = vault.path().join(&note.file_path);
         fs::write(&path, "# External\n\nChanged outside the app.\n").expect("external write");
-        let detail = read_note(&connection, vault.path(), &note.id).expect("read");
+        let db = std::sync::Mutex::new(connection);
+        let detail = read_note(&db, vault.path(), &note.id).expect("read");
         assert!(detail.body.contains("Changed outside"));
 
         let imported_path = vault.path().join("Notes").join("from-obsidian.md");
         fs::write(&imported_path, "A note created in Obsidian.").expect("new file");
+        let connection = db.lock().expect("lock");
         let changed = reconcile_vault(&connection, vault.path()).expect("reconcile");
         assert!(changed >= 1);
         let notes = list_notes(&connection, None, None, true).expect("notes");

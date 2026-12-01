@@ -134,19 +134,53 @@ button {
   border-radius: 999px;
 }
 
+/* Keep open/close feedback to a quick fade. Movement and scaling made the
+   search and quick-note surfaces feel slower than they are. */
 @keyframes growlog-rise {
   from {
     opacity: 0;
-    transform: translateY(6px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 
 .animate-rise {
-  animation: growlog-rise 260ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
+  animation: growlog-rise 70ms ease-out both;
+}
+
+@keyframes spotlight-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes spotlight-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+.spotlight-panel {
+  animation: spotlight-in 75ms ease-out both;
+}
+
+.spotlight-closing {
+  animation: spotlight-out 45ms ease-in both;
+}
+
+.spotlight-results {
+  scrollbar-width: none;
+}
+
+.spotlight-results::-webkit-scrollbar {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -186,8 +220,30 @@ html.window-maximized .window-frame {
     -webkit-tap-highlight-color: transparent;
   }
 
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  /* Remove the double-tap delay and let sheets stay inside the visual
+     viewport when the Android keyboard is open. */
+  button,
+  a,
+  [role="button"],
+  input,
+  select,
+  textarea {
+    touch-action: manipulation;
+  }
+
+  [role="dialog"] {
+    max-height: calc(100dvh - 1rem);
+  }
+
   .mobile-scroll-area {
     scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
   }
 
   .mobile-scroll-area::-webkit-scrollbar {

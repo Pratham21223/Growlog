@@ -1,7 +1,7 @@
 import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
 import "@/styles/globals.css";
-import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
+import { StrictMode, Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -11,13 +11,20 @@ import {
   LoaderCircle,
   X,
 } from "lucide-react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   captureNote,
   hideCaptureWindow,
   listScopes,
   type Scope,
 } from "@/lib/api";
-import { WysiwygEditor, type WysiwygEditorHandle } from "@/components/WysiwygEditor";
+import type { WysiwygEditorHandle } from "@/components/WysiwygEditor";
+
+const WysiwygEditor = lazy(() =>
+  import("@/components/WysiwygEditor").then((module) => ({
+    default: module.WysiwygEditor,
+  })),
+);
 import { ScopeIcon } from "@/components/ScopeIcon";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { ThemeProvider } from "@/lib/theme";
@@ -59,6 +66,10 @@ function QuickNote() {
   const titleRef = useRef<HTMLInputElement>(null);
   const editorRef = useRef<WysiwygEditorHandle>(null);
   const scopeMenuRef = useRef<HTMLDivElement>(null);
+  const appWindow = getCurrentWindow();
+
+  useEffect(() => {
+  }, [appWindow]);
 
   const loadScopes = useCallback(async () => {
     try {
@@ -149,7 +160,7 @@ function QuickNote() {
       setSaved(true);
       window.setTimeout(() => {
         void hideCaptureWindow();
-      }, 700);
+      }, 350);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
       setSaving(false);
@@ -160,7 +171,7 @@ function QuickNote() {
 
   if (saved) {
     return (
-      <div className="flex h-full items-center justify-center overflow-hidden rounded-2xl border border-line/60 bg-canvas/95 text-ink shadow-[0_24px_80px_-20px_rgba(0,0,0,0.55)] backdrop-blur-sm">
+      <div className="flex h-full items-center justify-center overflow-hidden rounded-2xl border border-line/60 bg-canvas/95 text-ink backdrop-blur-sm">
         <div className="flex flex-col items-center gap-3">
           <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-button text-button-ink shadow-[0_10px_30px_-10px_var(--growlog-button)]">
             <Check className="h-6 w-6" strokeWidth={2.5} />
@@ -172,7 +183,7 @@ function QuickNote() {
   }
 
   return (
-    <div className="flex h-full flex-col overflow-hidden rounded-2xl border border-line/60 bg-canvas/95 text-ink shadow-[0_24px_80px_-20px_rgba(0,0,0,0.55)] backdrop-blur-sm">
+    <div className="flex h-full flex-col overflow-hidden rounded-2xl border border-line/60 bg-canvas/95 text-ink backdrop-blur-sm">
       <header
         data-tauri-drag-region
         className="flex h-12 shrink-0 items-center justify-between border-b border-line/80 px-5"
@@ -336,16 +347,18 @@ function QuickNote() {
           </div>
 
           <div className="quick-note-editor mt-4 min-h-0 flex-1 overflow-y-auto border-t border-line/60 pb-6 pt-5">
-            <WysiwygEditor
-              ref={editorRef}
-              defaultValue={body}
-              resetKey={`capture-${editorKey}`}
-              onChange={(markdown) => {
-                setBody(markdown);
-                setError(null);
-              }}
-              placeholder="Press / to insert blocks"
-            />
+            <Suspense fallback={<div className="py-8 text-sm text-faint">Loading editor…</div>}>
+              <WysiwygEditor
+                ref={editorRef}
+                defaultValue={body}
+                resetKey={`capture-${editorKey}`}
+                onChange={(markdown) => {
+                  setBody(markdown);
+                  setError(null);
+                }}
+                placeholder="Press / to insert blocks"
+              />
+            </Suspense>
           </div>
         </div>
 

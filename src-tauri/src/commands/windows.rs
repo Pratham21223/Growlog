@@ -287,7 +287,7 @@ pub fn show_spotlight_window(app: &tauri::AppHandle) -> Result<(), AppError> {
         let area = monitor.work_area();
         let size = window.outer_size()?;
         let x = area.position.x + ((area.size.width as i32 - size.width as i32) / 2).max(0);
-        let y = area.position.y + (area.size.height as i32 / 5);
+        let y = area.position.y + ((area.size.height as i32 - size.height as i32) / 2).max(0);
         window.set_position(PhysicalPosition::new(x, y))?;
     }
 
@@ -401,6 +401,54 @@ pub fn show_sticky_window(app: &tauri::AppHandle, focus: bool) -> Result<(), App
 }
 
 #[cfg(desktop)]
+fn is_note_window_label(label: &str) -> bool {
+    label == "main" || label.starts_with("window-")
+}
+
+/// Open a note in exactly one Growlog surface.
+///
+/// OS file associations and the single-instance callback used to broadcast
+/// `growlog:open-note`, which every app window listens for — opening one file
+/// navigated every window to the same note. Prefer the window the user is
+/// currently working in, then the main window, and deliver the event only to
+/// that label.
+#[cfg(desktop)]
+pub fn open_note_in_window(app: &tauri::AppHandle, note_id: &str) -> Result<(), AppError> {
+    let windows = app.webview_windows();
+    let focused = windows
+        .iter()
+        .find(|(label, window)| {
+            is_note_window_label(label) && window.is_focused().unwrap_or(false)
+        })
+        .map(|(label, _)| label.clone());
+
+    let label = focused
+        .or_else(|| windows.contains_key("main").then(|| "main".to_string()))
+        .or_else(|| {
+            windows
+                .keys()
+                .find(|label| label.starts_with("window-"))
+                .cloned()
+        })
+        .ok_or_else(|| AppError::new("window", "No Growlog window is available."))?;
+
+    let window = app
+        .get_webview_window(&label)
+        .ok_or_else(|| AppError::new("window", "The target Growlog window is unavailable."))?;
+
+    window.show()?;
+    window.unminimize()?;
+    window.set_focus()?;
+    app.emit_to(
+        tauri::EventTarget::webview_window(label.clone()),
+        "growlog:open-note",
+        note_id.to_string(),
+    )
+    .map_err(|error| AppError::new("event", error.to_string()))?;
+    Ok(())
+}
+
+#[cfg(desktop)]
 pub fn show_main_window(app: &tauri::AppHandle) -> Result<(), AppError> {
     let window = app
         .get_webview_window("main")
@@ -439,7 +487,7 @@ pub fn show_sticky_window(_app: &tauri::AppHandle, _focus: bool) -> Result<(), A
 
 #[cfg(mobile)]
 #[tauri::command]
-pub fn open_app_window(_app: tauri::AppHandle) -> Result<(), AppError> {
+pub fn open_app_window(_app: tauri::AppHandle, _route: Option<String>) -> Result<(), AppError> {
     Err(AppError::new(
         "unsupported",
         "Multiple windows are desktop-only.",
@@ -464,11 +512,41 @@ pub fn hide_sticky_note(_app: tauri::AppHandle) -> Result<(), AppError> {
     ))
 }
 
+#[cfg(desktop)]
+fn route_window_title(route: &Option<String>) -> String {
+    let page = route
+        .as_deref()
+        .and_then(|value| value.strip_prefix("#/"))
+        .and_then(|value| {
+            value
+                .split(|character| character == '?' || character == '/')
+                .next()
+        })
+        .unwrap_or_default();
+    let label = match page {
+        "today" => "Today",
+        "calendar" => "Calendar",
+        "activity" => "Activity",
+        "vault" => "Vault",
+        "scopes" => "Scopes",
+        "recurring" => "Recurring",
+        "settings" => "Settings",
+        _ => return "Growlog".to_string(),
+    };
+    format!("{label} — Growlog")
+}
+
 /// Opens another full Growlog window. All windows share the same backend and
 /// database; each one is an independent app surface.
 #[cfg(desktop)]
-#[tauri::command]
-pub fn open_app_window(app: tauri::AppHandle) -> Result<(), AppError> {
+pub fn create_app_window(app: &tauri::AppHandle, route: Option<String>) -> Result<(), AppError> {
+    let route = match route {
+        Some(route) if route.starts_with("#/") && route.len() <= 2048 => Some(route),
+        Some(_) => return Err(AppError::new("validation", "Invalid Growlog route.")),
+        None => None,
+    };
+    let title = route_window_title(&route);
+
     let mut index = 2;
     let label = loop {
         let candidate = format!("window-{index}");
@@ -484,12 +562,17 @@ pub fn open_app_window(app: tauri::AppHandle) -> Result<(), AppError> {
         .filter(|label| label.starts_with("window-"))
         .count();
     let offset = (existing % 6) as f64 * 24.0;
-    let mut builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
-        .title("Growlog")
+    let url = match route {
+        Some(route) => format!("index.html{route}"),
+        None => "index.html".to_string(),
+    };
+    let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
+        .title(title)
         .inner_size(1280.0, 820.0)
-        .min_inner_size(1000.0, 680.0)
+        .min_inner_size(420.0, 360.0)
         .decorations(false)
         .transparent(true)
+        .shadow(false)
         .visible(true);
 
     if let Some(monitor) = app.primary_monitor().ok().flatten() {
@@ -514,6 +597,12 @@ pub fn open_app_window(app: tauri::AppHandle) -> Result<(), AppError> {
     let window = builder.build()?;
     window.set_focus()?;
     Ok(())
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+pub fn open_app_window(app: tauri::AppHandle, route: Option<String>) -> Result<(), AppError> {
+    create_app_window(&app, route)
 }
 
 #[tauri::command]

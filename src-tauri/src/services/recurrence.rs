@@ -387,7 +387,7 @@ mod tests {
     }
 
     #[test]
-    fn completed_occurrence_can_be_carried_forward() {
+    fn missed_occurrences_are_not_carried_into_today() {
         let mut connection = connection();
         create(
             &mut connection,
@@ -398,9 +398,9 @@ mod tests {
         let old = tasks::create(&connection, "old", None, "2026-11-24", 0).expect("task");
         tasks::set_completed(&connection, &old.id, true).expect("complete");
         let payload = tasks::today_payload(&connection, "2026-11-28").expect("payload");
-        // Generated daily tasks 24-27 are pending and carried; the generated
-        // task for 28 is today. The separately completed task is excluded from
-        // the carried section.
-        assert_eq!(payload.carried.len(), 4);
+        // Only the occurrence scheduled for today belongs on the Today page;
+        // missed dates stay on their own calendar days.
+        assert_eq!(payload.tasks.len(), 1);
+        assert_eq!(payload.tasks[0].scheduled_date, "2026-11-28");
     }
 }

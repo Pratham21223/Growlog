@@ -7,7 +7,6 @@ import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-quer
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import {
-  AppWindow,
   Calculator,
   CalendarDays,
   FileText,
@@ -33,6 +32,7 @@ import { ThemeProvider } from "@/lib/theme";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { initFontScale } from "@/lib/appearance";
 import { SearchSnippet } from "@/components/SearchSnippet";
+import { AppIcon } from "@/components/AppIcon";
 
 initFontScale();
 
@@ -48,10 +48,32 @@ type Result =
   | { kind: "task"; task: Task }
   | { kind: "app"; app: SystemApp };
 
-function RowIcon({ icon: Icon }: { icon: LucideIcon }) {
+function matchScore(text: string, needle: string) {
+  const value = text.toLowerCase();
+  if (value === needle) return 1_000;
+  if (value.startsWith(needle)) return 700;
+  if (value.split(/\s+/).some((word) => word.startsWith(needle))) return 500;
+  if (value.includes(needle)) return 300;
+  return 0;
+}
+
+function RowIcon({
+  icon: Icon,
+  tone = "default",
+}: {
+  icon: LucideIcon;
+  tone?: "default" | "accent";
+}) {
   return (
-    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-muted">
-      <Icon className="h-4 w-4" />
+    <span
+      className={cn(
+        "flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px]",
+        tone === "accent"
+          ? "bg-accent-soft text-accent-strong"
+          : "bg-surface-2/80 text-muted",
+      )}
+    >
+      <Icon className="h-[17px] w-[17px]" strokeWidth={1.8} />
     </span>
   );
 }
@@ -67,31 +89,33 @@ function ResultRow({
   onSelect: () => void;
   onHover: () => void;
 }) {
-  let icon: LucideIcon = FileText;
   let title = "";
   let detail = "";
-  let trailing = "";
   let snippet: string | null = null;
+  let action = "Open";
+  let icon: React.ReactNode = <RowIcon icon={FileText} />;
 
   if (result.kind === "calc") {
-    icon = Calculator;
+    icon = <RowIcon icon={Calculator} tone="accent" />;
     title = `= ${result.value}`;
     detail = result.expression;
-    trailing = "Copy";
+    action = "Copy";
   } else if (result.kind === "note") {
-    icon = FileText;
     title = result.note.title;
     detail = result.note.scopeName ?? "Default";
     snippet = result.note.snippet ?? null;
   } else if (result.kind === "task") {
-    icon = CalendarDays;
+    icon = <RowIcon icon={CalendarDays} />;
     title = result.task.title;
     detail = formatFullDate(result.task.scheduledDate);
   } else {
-    icon = AppWindow;
+    icon = (
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[11px] bg-surface-2/70 p-1.5 text-muted">
+        <AppIcon app={result.app} />
+      </span>
+    );
     title = result.app.name;
     detail = result.app.description || "Application";
-    trailing = "Open";
   }
 
   return (
@@ -100,61 +124,70 @@ function ResultRow({
       onClick={onSelect}
       onMouseEnter={onHover}
       className={cn(
-        "flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition",
-        selected ? "bg-accent-soft" : "hover:bg-surface-2/70",
+        "group flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors duration-100",
+        selected ? "bg-accent-soft" : "hover:bg-surface-2/60",
       )}
     >
-      <RowIcon icon={icon} />
+      {icon}
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium text-ink">
+        <span className="block truncate text-[13.5px] font-medium leading-5 text-ink">
           {title}
-        </span>
-        <span className="mt-0.5 block truncate text-[11px] text-faint">
-          {detail}
         </span>
         {snippet ? (
           <SearchSnippet
             text={snippet}
-            className="mt-1 block line-clamp-2 text-[10px] leading-4 text-muted"
+            className="mt-0.5 line-clamp-1 block text-[10.5px] leading-4 text-faint"
           />
-        ) : null}
+        ) : (
+          <span className="mt-0.5 block truncate text-[10.5px] leading-4 text-faint">
+            {detail}
+          </span>
+        )}
       </span>
-      {trailing ? (
-        <span className="shrink-0 text-[10px] font-medium text-faint">
-          {trailing}
-        </span>
-      ) : null}
+      <span
+        className={cn(
+          "shrink-0 text-[10px] font-medium transition-opacity",
+          selected ? "text-accent-strong opacity-100" : "text-faint opacity-0",
+        )}
+      >
+        {action}
+      </span>
     </button>
   );
 }
 
 function Spotlight() {
   const inputRef = useRef<HTMLInputElement>(null);
+  const closeTimer = useRef<number | null>(null);
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
   const [selected, setSelected] = useState(0);
+  const [closing, setClosing] = useState(false);
+  const appWindow = getCurrentWindow();
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebounced(query.trim()), 140);
+  }, [appWindow]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(query.trim()), 60);
     return () => window.clearTimeout(timer);
   }, [query]);
 
+  const searching = debounced.length > 0;
   const notesQuery = useQuery({
     queryKey: ["spotlight", "notes", debounced],
-    queryFn: () =>
-      listNotes({
-        search: debounced || undefined,
-        includeArchived: false,
-      }),
+    queryFn: () => listNotes({ search: debounced, includeArchived: false }),
+    enabled: searching,
   });
   const tasksQuery = useQuery({
     queryKey: ["spotlight", "tasks", debounced],
-    queryFn: () => searchTasks(debounced, 6),
-    enabled: debounced.length > 0,
+    queryFn: () => searchTasks(debounced, 8),
+    enabled: searching,
   });
   const appsQuery = useQuery({
     queryKey: ["spotlight", "apps", debounced],
     queryFn: () => searchSystemApps(debounced, 8),
+    enabled: searching,
     staleTime: 60_000,
   });
 
@@ -169,9 +202,30 @@ function Spotlight() {
     };
   }, [query]);
 
-  const notes = (notesQuery.data ?? []).slice(0, debounced ? 6 : 5);
-  const tasks = tasksQuery.data ?? [];
-  const apps = (appsQuery.data ?? []).slice(0, debounced ? 6 : 5);
+  const needle = debounced.toLowerCase();
+  const notes = useMemo(() => {
+    const ranked = [...(notesQuery.data ?? [])];
+    ranked.sort((left, right) => {
+      const titleDelta =
+        matchScore(right.title, needle) - matchScore(left.title, needle);
+      if (titleDelta !== 0) return titleDelta;
+      const bodyDelta =
+        matchScore(right.snippet ?? "", needle) -
+        matchScore(left.snippet ?? "", needle);
+      if (bodyDelta !== 0) return bodyDelta;
+      return right.updatedAt.localeCompare(left.updatedAt);
+    });
+    return ranked.slice(0, 6);
+  }, [needle, notesQuery.data]);
+  const tasks = useMemo(() => {
+    const ranked = [...(tasksQuery.data ?? [])];
+    ranked.sort(
+      (left, right) =>
+        matchScore(right.title, needle) - matchScore(left.title, needle),
+    );
+    return ranked.slice(0, 6);
+  }, [needle, tasksQuery.data]);
+  const apps = (appsQuery.data ?? []).slice(0, 6);
 
   const results = useMemo<Result[]>(
     () => [
@@ -185,35 +239,54 @@ function Spotlight() {
 
   const indexed = results.map((result, index) => ({ result, index }));
   const sections = [
-    { label: "Calculate", items: indexed.filter(({ result }) => result.kind === "calc") },
-    { label: "Notes", items: indexed.filter(({ result }) => result.kind === "note") },
-    { label: "Tasks", items: indexed.filter(({ result }) => result.kind === "task") },
-    { label: "Applications", items: indexed.filter(({ result }) => result.kind === "app") },
+    {
+      label: "Calculations",
+      items: indexed.filter(({ result }) => result.kind === "calc"),
+    },
+    {
+      label: "Notes",
+      items: indexed.filter(({ result }) => result.kind === "note"),
+    },
+    {
+      label: "Tasks",
+      items: indexed.filter(({ result }) => result.kind === "task"),
+    },
+    {
+      label: "Applications",
+      items: indexed.filter(({ result }) => result.kind === "app"),
+    },
   ].filter((section) => section.items.length > 0);
 
   useEffect(() => {
     setSelected(0);
   }, [debounced, results.length]);
 
+  const focusSearch = () => {
+    if (closeTimer.current) {
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+    setClosing(false);
+    setQuery("");
+    setDebounced("");
+    setSelected(0);
+    window.setTimeout(() => inputRef.current?.focus(), 20);
+  };
+
   useEffect(() => {
-    const focus = () => {
-      setQuery("");
-      setDebounced("");
-      setSelected(0);
-      window.setTimeout(() => inputRef.current?.focus(), 30);
-    };
-    focus();
-    const unlisten = listen("spotlight:opened", focus);
+    focusSearch();
+    const unlisten = listen("spotlight:opened", focusSearch);
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        void hideSpotlightWindow();
+        closeWithAnimation();
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => {
       window.removeEventListener("keydown", onKeyDown, true);
       void unlisten.then((dispose) => dispose());
+      if (closeTimer.current) window.clearTimeout(closeTimer.current);
     };
   }, []);
 
@@ -221,7 +294,7 @@ function Spotlight() {
     let dispose: (() => void) | undefined;
     void getCurrentWindow()
       .onFocusChanged(({ payload }) => {
-        if (!payload) void hideSpotlightWindow();
+        if (!payload) closeWithAnimation();
       })
       .then((unlisten) => {
         dispose = unlisten;
@@ -229,7 +302,16 @@ function Spotlight() {
     return () => dispose?.();
   }, []);
 
-  const close = () => {
+  function closeWithAnimation() {
+    if (closeTimer.current) return;
+    setClosing(true);
+    closeTimer.current = window.setTimeout(() => {
+      closeTimer.current = null;
+      void hideSpotlightWindow();
+    }, 40);
+  }
+
+  const dismiss = () => {
     void hideSpotlightWindow();
   };
 
@@ -237,11 +319,11 @@ function Spotlight() {
     if (!result) return;
     if (result.kind === "calc") {
       void navigator.clipboard?.writeText(result.value);
-      close();
+      dismiss();
       return;
     }
     if (result.kind === "app") {
-      close();
+      dismiss();
       void openSystemApp(result.app.desktopPath);
       return;
     }
@@ -249,13 +331,13 @@ function Spotlight() {
       const find = debounced
         ? `&find=${encodeURIComponent(debounced)}`
         : "";
-      close();
+      dismiss();
       void openMainRoute(
         `#/vault?note=${encodeURIComponent(result.note.id)}${find}`,
       );
       return;
     }
-    close();
+    dismiss();
     void openMainRoute(
       `#/calendar?date=${encodeURIComponent(result.task.scheduledDate)}&view=day`,
     );
@@ -276,74 +358,97 @@ function Spotlight() {
   };
 
   const loading =
-    notesQuery.isFetching || tasksQuery.isFetching || appsQuery.isFetching;
+    searching &&
+    (notesQuery.isFetching || tasksQuery.isFetching || appsQuery.isFetching);
+  const error = notesQuery.error ?? tasksQuery.error ?? appsQuery.error;
 
   return (
-    <div className="flex h-full justify-center px-4 pt-5">
-      <div className="w-full max-w-[820px] overflow-hidden rounded-[26px] border border-line/80 bg-surface/95 shadow-[0_40px_120px_-24px_rgba(0,0,0,0.85)] backdrop-blur-2xl">
-        <div className="flex items-center gap-4 border-b border-line/70 px-6 py-4">
-          <Search className="h-5 w-5 shrink-0 text-faint" />
+    <div className="flex h-full items-center justify-center p-4">
+      <div
+        className={cn(
+          "spotlight-panel w-full max-w-[760px] overflow-hidden rounded-[24px] border border-line/70 bg-surface/95 backdrop-blur-sm",
+          closing && "spotlight-closing",
+        )}
+      >
+        <div className="flex items-center gap-3.5 px-5 py-4 sm:px-6">
+          <Search
+            className="h-[21px] w-[21px] shrink-0 text-faint"
+            strokeWidth={1.8}
+          />
           <input
             ref={inputRef}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={onKeyDown}
-            placeholder="Search notes, tasks, apps, or calculate…"
-            className="min-w-0 flex-1 border-0 bg-transparent text-2xl font-medium tracking-tight text-ink outline-none placeholder:text-faint"
+            placeholder="Search Anything"
+            spellCheck={false}
+            autoComplete="off"
+            className="min-w-0 flex-1 border-0 bg-transparent text-[19px] font-normal tracking-[-0.01em] text-ink outline-none placeholder:text-faint sm:text-[20px]"
           />
+          {loading ? (
+            <span className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-line border-t-accent" />
+          ) : null}
           {query ? (
             <button
               type="button"
               onClick={() => {
                 setQuery("");
+                setDebounced("");
                 inputRef.current?.focus();
               }}
               aria-label="Clear search"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-faint hover:bg-surface-2 hover:text-ink"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-faint transition hover:bg-surface-2 hover:text-ink"
             >
-              <X className="h-4 w-4" />
+              <X className="h-3.5 w-3.5" />
             </button>
           ) : null}
-          <kbd className="shrink-0 rounded-md border border-line bg-canvas px-1.5 py-0.5 font-mono text-[10px] text-faint">
+          <kbd className="shrink-0 rounded-md border border-line/80 bg-canvas/60 px-1.5 py-0.5 font-mono text-[9.5px] text-faint">
             Esc
           </kbd>
         </div>
 
-        <div className="max-h-[430px] overflow-y-auto p-2">
-          {loading && results.length === 0 ? (
-            <div className="px-3 py-10 text-center text-xs text-faint">
-              Searching…
-            </div>
-          ) : results.length === 0 ? (
-            <div className="px-3 py-10 text-center text-xs text-faint">
-              {debounced
-                ? `No results for “${debounced}”.`
-                : "Search notes and tasks, launch apps, or type a calculation."}
-            </div>
-          ) : (
-            sections.map((section) => (
-              <div key={section.label}>
-                <div className="px-2 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-faint">
-                  {section.label}
+        {searching ? (
+          <>
+            <div className="h-px bg-line/60" />
+            <div className="spotlight-results max-h-[min(430px,calc(100vh-230px))] overflow-y-auto px-2 pb-2 pt-1">
+              {error ? (
+                <div className="px-4 py-10 text-center text-xs text-danger">
+                  {error instanceof Error ? error.message : String(error)}
                 </div>
-                {section.items.map(({ result, index }) => (
-                  <ResultRow
-                    key={`${result.kind}-${index}`}
-                    result={result}
-                    selected={selected === index}
-                    onSelect={() => openResult(result)}
-                    onHover={() => setSelected(index)}
-                  />
-                ))}
-              </div>
-            ))
-          )}
-        </div>
-
-        <div className="flex items-center justify-between border-t border-line/70 px-4 py-2 text-[10px] text-faint">
-          <span>↑↓ navigate · Enter open · Esc close</span>
-          <span>Growlog Search</span>
-        </div>
+              ) : results.length === 0 && !loading ? (
+                <div className="px-4 py-10 text-center">
+                  <p className="text-[13px] font-medium text-ink">
+                    No results
+                  </p>
+                  <p className="mt-1 text-[11px] text-faint">
+                    Try another search.
+                  </p>
+                </div>
+              ) : (
+                sections.map((section) => (
+                  <div key={section.label}>
+                    <div className="px-3 pb-1 pt-2.5 text-[9.5px] font-semibold uppercase tracking-[0.15em] text-faint">
+                      {section.label}
+                    </div>
+                    {section.items.map(({ result, index }) => (
+                      <ResultRow
+                        key={`${result.kind}-${index}`}
+                        result={result}
+                        selected={selected === index}
+                        onSelect={() => openResult(result)}
+                        onHover={() => setSelected(index)}
+                      />
+                    ))}
+                  </div>
+                ))
+              )}
+            </div>
+            <div className="flex items-center justify-between border-t border-line/60 px-4 py-2 text-[9.5px] text-faint">
+              <span>↑↓ navigate · ↵ open · esc close</span>
+              <span className="font-medium tracking-wide">Growlog</span>
+            </div>
+          </>
+        ) : null}
       </div>
     </div>
   );

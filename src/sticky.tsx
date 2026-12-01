@@ -4,14 +4,12 @@ import "@/styles/globals.css";
 import { StrictMode, useEffect, useRef, useState, type DragEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Maximize2, Pin, Trash2, X } from "lucide-react";
+import { Check, Maximize2, Trash2, X } from "lucide-react";
 import {
   deleteTask,
-  getStickyPinned,
   getToday,
   hideStickyWindow,
   reorderTasks,
-  setStickyPinned,
   setTaskCompleted,
   showMainWindow,
   type Task,
@@ -37,24 +35,6 @@ function StickyNote() {
   const [dragId, setDragId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [pinned, setPinned] = useState(false);
-
-  useEffect(() => {
-    void getStickyPinned()
-      .then(setPinned)
-      .catch(() => undefined);
-  }, []);
-
-  const togglePinned = async () => {
-    const next = !pinned;
-    setPinned(next);
-    try {
-      await setStickyPinned(next);
-    } catch (cause) {
-      setPinned(!next);
-      setError(String(cause));
-    }
-  };
 
   const todayQuery = useQuery({ queryKey: ["today"], queryFn: getToday });
   const payload = todayQuery.data;
@@ -122,7 +102,7 @@ function StickyNote() {
   };
 
   return (
-    <div className="flex h-full flex-col overflow-hidden rounded-2xl border border-line/70 bg-surface/95 text-ink shadow-[0_24px_70px_-24px_rgba(0,0,0,0.7)] backdrop-blur">
+    <div className="flex h-full flex-col overflow-hidden rounded-2xl border border-line/70 bg-surface/95 text-ink backdrop-blur">
       <header
         data-tauri-drag-region
         onDoubleClick={() => void showMainWindow().catch(() => undefined)}
@@ -144,21 +124,6 @@ function StickyNote() {
           </div>
         </div>
         <div className="flex items-center gap-0.5">
-          <button
-            type="button"
-            onClick={() => void togglePinned()}
-            aria-pressed={pinned}
-            aria-label={pinned ? "Unpin from top" : "Pin on top"}
-            title={pinned ? "Unpin from top" : "Pin on top"}
-            className={cn(
-              "flex h-7 w-7 items-center justify-center rounded-lg transition",
-              pinned
-                ? "bg-accent-soft text-accent-strong"
-                : "text-faint hover:bg-surface-2 hover:text-ink",
-            )}
-          >
-            <Pin className={cn("h-3.5 w-3.5", pinned && "fill-current")} />
-          </button>
           <button
             type="button"
             onClick={() => void showMainWindow().catch(() => undefined)}

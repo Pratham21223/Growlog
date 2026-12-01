@@ -3,19 +3,34 @@ import {
   useEffect,
   useImperativeHandle,
   useRef,
+  useState,
   type ClipboardEvent,
   type DragEvent,
 } from "react";
 import { Crepe } from "@milkdown/crepe";
 import { Milkdown, MilkdownProvider, useEditor } from "@milkdown/react";
 import { editorViewCtx } from "@milkdown/kit/core";
+import { toggleMark } from "@milkdown/kit/prose/commands";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { insertImageCommand } from "@milkdown/kit/preset/commonmark";
 import { callCommand } from "@milkdown/kit/utils";
 import "@milkdown/crepe/theme/common/style.css";
 import "@milkdown/crepe/theme/frame.css";
 import "./wysiwyg.css";
+import { callouts } from "@/lib/callouts";
+import { CODE_BLOCK_LANGUAGES } from "@/lib/codeLanguages";
+import {
+  currentMermaidTheme,
+  isMermaidLanguage,
+  mermaidEmptyHtml,
+  mermaidErrorHtml,
+  mermaidLoadingHtml,
+  readFontFamily,
+  readGrowlogPalette,
+  renderMermaid,
+} from "@/lib/mermaid";
 import { cn } from "@/lib/utils";
+import { ImageLightbox } from "./ImageLightbox";
 
 export interface WysiwygEditorHandle {
   insertImage: (src: string, alt?: string) => void;
@@ -56,6 +71,70 @@ function imageFiles(data: DataTransfer | null): File[] {
     .filter((file): file is File => Boolean(file));
 }
 
+type ApplyPreview = (value: string | HTMLElement | null) => void;
+
+interface PendingMermaidPreview {
+  language: string;
+  code: string;
+  timer: number;
+}
+
+const pendingMermaidPreviews = new Map<string, PendingMermaidPreview>();
+const MERMAID_DEBOUNCE_MS = 180;
+
+/**
+ * Crepe calls `renderPreview` on every keystroke inside a code block. Rendering
+ * Mermaid that often would queue diagrams for text the user has already moved
+ * past, so coalesce updates per diagram and drop obviously superseded ones.
+ */
+function scheduleMermaidPreview(
+  language: string,
+  code: string,
+  applyPreview: ApplyPreview,
+) {
+  for (const [key, pending] of pendingMermaidPreviews) {
+    if (pending.language !== language) continue;
+    // Typing usually produces a prefix/superset relationship. Dropping those
+    // keeps one pending render per diagram without needing block identities.
+    if (pending.code.startsWith(code) || code.startsWith(pending.code)) {
+      window.clearTimeout(pending.timer);
+      pendingMermaidPreviews.delete(key);
+    }
+  }
+
+  applyPreview(mermaidLoadingHtml());
+
+  const key = `${language}\u0000${code}`;
+  const timer = window.setTimeout(() => {
+    pendingMermaidPreviews.delete(key);
+    const theme = currentMermaidTheme();
+    void renderMermaid(code, {
+      theme,
+      palette: readGrowlogPalette(theme),
+      fontFamily: readFontFamily(),
+    }).then((result) => {
+      if (result.error !== undefined) {
+        applyPreview(mermaidErrorHtml(result.error));
+      } else {
+        applyPreview(result.html);
+      }
+    });
+  }, MERMAID_DEBOUNCE_MS);
+
+  pendingMermaidPreviews.set(key, { language, code, timer });
+}
+
+function renderCodeBlockPreview(
+  language: string,
+  content: string,
+  applyPreview: ApplyPreview,
+): string | null | undefined {
+  if (!isMermaidLanguage(language)) return null;
+  if (!content.trim()) return mermaidEmptyHtml();
+  scheduleMermaidPreview(language, content, applyPreview);
+  return undefined;
+}
+
 const EditorInner = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>(
   function EditorInner(
     {
@@ -78,6 +157,10 @@ const EditorInner = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>(
     const readOnlyRef = useRef(readOnly);
     const crepeRef = useRef<Crepe | null>(null);
     const containerRef = useRef<HTMLDivElement>(null);
+    const [previewImage, setPreviewImage] = useState<{
+      src: string;
+      alt: string;
+    } | null>(null);
 
     useEffect(() => {
       onChangeRef.current = onChange;
@@ -96,13 +179,92 @@ const EditorInner = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>(
       crepeRef.current?.setReadonly(readOnly);
     }, [readOnly]);
 
+    useEffect(() => {
+      setPreviewImage(null);
+    }, [resetKey]);
+
+    // Mermaid blocks should open in diagram preview by default. Crepe's code
+    // block config has no per-language default, so auto-switch mermaid blocks
+    // once when they appear. Mark blocks to avoid fighting the user's toggle.
+    useEffect(() => {
+      const container = containerRef.current;
+      if (!container) return;
+
+      const autoPreviewMermaid = () => {
+        const blocks = container.querySelectorAll<HTMLElement>(
+          ".milkdown-code-block:not([data-mermaid-auto-preview])",
+        );
+        for (const block of blocks) {
+          const language = block
+            .querySelector("[data-language]")
+            ?.getAttribute("data-language");
+          if (!language || !isMermaidLanguage(language)) continue;
+          block.setAttribute("data-mermaid-auto-preview", "true");
+          const buttons = block.querySelectorAll<HTMLButtonElement>("button");
+          for (const button of buttons) {
+            const text = button.textContent?.trim() ?? "";
+            if (text.includes("Preview diagram")) {
+              button.click();
+              break;
+            }
+          }
+        }
+      };
+
+      autoPreviewMermaid();
+      const observer = new MutationObserver(() => autoPreviewMermaid());
+      observer.observe(container, { childList: true, subtree: true });
+      return () => observer.disconnect();
+    }, [resetKey]);
+
+    // Images open in a full-window viewer. In read-only notes a single click is
+    // enough; while editing, reserve single clicks for selection and use a
+    // double-click so the resize/caption handles keep working.
+    useEffect(() => {
+      const container = containerRef.current;
+      if (!container) return;
+
+      const openImage = (target: EventTarget | null) => {
+        const image =
+          target instanceof Element ? target.closest("img") : null;
+        if (!(image instanceof HTMLImageElement)) return false;
+        const src = image.currentSrc || image.src;
+        if (!src) return false;
+        setPreviewImage({ src, alt: image.alt || "" });
+        return true;
+      };
+
+      const onClick = (event: MouseEvent) => {
+        if (!readOnlyRef.current) return;
+        if (!openImage(event.target)) return;
+        event.preventDefault();
+        event.stopPropagation();
+      };
+
+      const onDoubleClick = (event: MouseEvent) => {
+        if (!openImage(event.target)) return;
+        event.preventDefault();
+        event.stopPropagation();
+      };
+
+      container.addEventListener("click", onClick, true);
+      container.addEventListener("dblclick", onDoubleClick, true);
+      return () => {
+        container.removeEventListener("click", onClick, true);
+        container.removeEventListener("dblclick", onDoubleClick, true);
+      };
+    }, []);
+
     const { get } = useEditor(
       (root) => {
         const crepe = new Crepe({
           root,
           defaultValue,
           features: {
-            [Crepe.Feature.Latex]: false,
+            // Inline math and ```latex blocks use the KaTeX that Crepe already
+            // bundles. Mermaid previews are chained through the same code block
+            // preview hook, so both can live on one block type.
+            [Crepe.Feature.Latex]: true,
             [Crepe.Feature.AI]: false,
             [Crepe.Feature.TopBar]: false,
             // Keep the upload feature enabled and route every upload through
@@ -112,6 +274,14 @@ const EditorInner = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>(
             [Crepe.Feature.ImageBlock]: true,
           },
           featureConfigs: {
+            [Crepe.Feature.CodeMirror]: {
+              languages: CODE_BLOCK_LANGUAGES,
+              renderPreview: renderCodeBlockPreview,
+              previewLabel: "Preview",
+              previewLoading: mermaidLoadingHtml(),
+              previewToggleText: (previewOnlyMode: boolean) =>
+                previewOnlyMode ? "Edit source" : "Preview diagram",
+            },
             [Crepe.Feature.BlockEdit]: {
               blockHandle: { getOffset: () => 14 },
             },
@@ -132,9 +302,18 @@ const EditorInner = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>(
               proxyDomURL: (url: string) =>
                 resolveRef.current ? resolveRef.current(url) : url,
               onImageLoadError: () => undefined,
+              // Keep large screenshots from taking over the page. Images are
+              // still opened at full size in the viewer, where zoom is explicit.
+              maxWidth: 720,
+              maxHeight: 560,
             },
           },
         });
+
+        // GitHub-style callouts keep their literal `[!NOTE]` markdown marker
+        // while the editor renders them as styled blocks.
+        crepe.editor.use(callouts);
+
 
         crepe.setReadonly(readOnlyRef.current);
         crepeRef.current = crepe;
@@ -148,6 +327,40 @@ const EditorInner = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>(
       },
       [resetKey],
     );
+
+    // Typing a backtick over a selection toggles inline code, matching the
+    // behavior people expect from Markdown editors.
+    useEffect(() => {
+      const container = containerRef.current;
+      if (!container) return;
+
+      const onKeyDown = (event: KeyboardEvent) => {
+        if (readOnlyRef.current) return;
+        if (
+          event.key !== "`" ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.altKey
+        ) {
+          return;
+        }
+        const editor = get();
+        if (!editor) return;
+        editor.action((ctx) => {
+          const view = ctx.get(editorViewCtx);
+          const { state } = view;
+          if (state.selection.empty) return;
+          const code = state.schema.marks.code;
+          if (!code) return;
+          event.preventDefault();
+          toggleMark(code)(state, view.dispatch, view);
+          view.focus();
+        });
+      };
+
+      container.addEventListener("keydown", onKeyDown, true);
+      return () => container.removeEventListener("keydown", onKeyDown, true);
+    }, [get]);
 
     // Notion-style block reordering. Crepe's built-in handle uses native
     // HTML5 drag events, which are unreliable once the pointer leaves the
@@ -471,6 +684,13 @@ const EditorInner = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>(
         onDropCapture={handleDrop}
       >
         <Milkdown />
+        {previewImage ? (
+          <ImageLightbox
+            src={previewImage.src}
+            alt={previewImage.alt}
+            onClose={() => setPreviewImage(null)}
+          />
+        ) : null}
       </div>
     );
   },

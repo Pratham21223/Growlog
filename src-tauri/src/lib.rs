@@ -48,7 +48,7 @@ fn setup_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => show_main(app),
             "new" => {
-                if let Err(error) = commands::windows::open_app_window(app.clone()) {
+                if let Err(error) = commands::windows::open_app_window(app.clone(), None) {
                     tracing::warn!("tray new window failed: {error}");
                 }
             }
@@ -254,6 +254,7 @@ pub fn run() {
                 shortcut: Mutex::new(ShortcutStatus::default()),
                 sync: sync_controller,
                 pending_open_note: Mutex::new(None),
+                ui_ready: std::sync::atomic::AtomicBool::new(false),
             });
 
             #[cfg(desktop)]
@@ -299,8 +300,6 @@ pub fn run() {
             commands::sync::get_sync_status,
             commands::sync::set_lan_sync_enabled,
             commands::sync::sync_now,
-            commands::sync::list_sync_conflicts,
-            commands::sync::clear_sync_conflicts,
             commands::open::take_pending_open_note,
             commands::open::import_markdown_folder,
             commands::open::import_markdown_zip_scope,

@@ -3,7 +3,7 @@ use serde::Serialize;
 
 use crate::domain::date;
 use crate::error::AppError;
-use crate::time::{completion_stamp, now_utc, today_local};
+use crate::time::{completion_stamp, now_utc};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,8 +21,6 @@ pub struct Task {
     pub recurrence_rule_id: Option<String>,
     pub priority: i64,
     pub sort_order: Option<i64>,
-    pub carry_forward_days: i64,
-    pub carried: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -36,14 +34,9 @@ const SELECT_TASK: &str = "
     LEFT JOIN scopes s ON s.id = t.scope_id
 ";
 
-fn map_task(row: &rusqlite::Row<'_>, today: &str) -> rusqlite::Result<Task> {
+fn map_task(row: &rusqlite::Row<'_>) -> rusqlite::Result<Task> {
     let scheduled_date: String = row.get(7)?;
     let completed_at: Option<String> = row.get(8)?;
-    let carry_forward_days = if completed_at.is_none() && scheduled_date.as_str() < today {
-        date::days_between(&scheduled_date, today).unwrap_or(0)
-    } else {
-        0
-    };
     Ok(Task {
         id: row.get(0)?,
         title: row.get(1)?,
@@ -58,8 +51,6 @@ fn map_task(row: &rusqlite::Row<'_>, today: &str) -> rusqlite::Result<Task> {
         recurrence_rule_id: row.get(10)?,
         priority: row.get(11)?,
         sort_order: row.get(12)?,
-        carry_forward_days,
-        carried: carry_forward_days > 0,
         created_at: row.get(13)?,
         updated_at: row.get(14)?,
     })
@@ -68,9 +59,8 @@ fn map_task(row: &rusqlite::Row<'_>, today: &str) -> rusqlite::Result<Task> {
 fn collect(
     statement: &mut rusqlite::Statement<'_>,
     parameters: impl rusqlite::Params,
-    today: &str,
 ) -> Result<Vec<Task>, AppError> {
-    let rows = statement.query_map(parameters, |row| map_task(row, today))?;
+    let rows = statement.query_map(parameters, map_task)?;
     let mut tasks = Vec::new();
     for row in rows {
         tasks.push(row?);
@@ -78,22 +68,12 @@ fn collect(
     Ok(tasks)
 }
 
-pub fn find_by_id(
-    connection: &Connection,
-    id: &str,
-    today: &str,
-) -> Result<Option<Task>, AppError> {
+pub fn find_by_id(connection: &Connection, id: &str) -> Result<Option<Task>, AppError> {
     let mut statement = connection.prepare(&format!("{SELECT_TASK} WHERE t.id = ?1"))?;
-    Ok(statement
-        .query_row([id], |row| map_task(row, today))
-        .optional()?)
+    Ok(statement.query_row([id], map_task).optional()?)
 }
 
-pub fn list_for_date(
-    connection: &Connection,
-    scheduled_date: &str,
-    today: &str,
-) -> Result<Vec<Task>, AppError> {
+pub fn list_for_date(connection: &Connection, scheduled_date: &str) -> Result<Vec<Task>, AppError> {
     let mut statement = connection.prepare(&format!(
         "{SELECT_TASK} WHERE t.scheduled_date = ?1
          ORDER BY (t.completed_at IS NOT NULL) ASC,
@@ -101,22 +81,11 @@ pub fn list_for_date(
                   CASE WHEN t.completed_at IS NULL THEN t.sort_order END ASC,
                   t.priority DESC, t.created_at ASC"
     ))?;
-    collect(&mut statement, [scheduled_date], today)
+    collect(&mut statement, [scheduled_date])
 }
 
 pub fn list_today(connection: &Connection, today: &str) -> Result<Vec<Task>, AppError> {
-    list_for_date(connection, today, today)
-}
-
-pub fn list_carried(connection: &Connection, today: &str) -> Result<Vec<Task>, AppError> {
-    let mut statement = connection.prepare(&format!(
-        "{SELECT_TASK}
-         WHERE t.completed_at IS NULL AND t.scheduled_date < ?1
-         ORDER BY CASE WHEN t.sort_order IS NOT NULL THEN 0 ELSE 1 END ASC,
-                  t.sort_order ASC,
-                  t.scheduled_date ASC, t.priority DESC, t.created_at ASC"
-    ))?;
-    collect(&mut statement, [today], today)
+    list_for_date(connection, today)
 }
 
 pub fn list_completed_today(connection: &Connection, today: &str) -> Result<Vec<Task>, AppError> {
@@ -125,27 +94,22 @@ pub fn list_completed_today(connection: &Connection, today: &str) -> Result<Vec<
          WHERE t.completed_on = ?1 AND t.scheduled_date < ?1
          ORDER BY t.completed_at DESC"
     ))?;
-    collect(&mut statement, [today], today)
+    collect(&mut statement, [today])
 }
 
-pub fn list_completed_on(
-    connection: &Connection,
-    completed_on: &str,
-    today: &str,
-) -> Result<Vec<Task>, AppError> {
+pub fn list_completed_on(connection: &Connection, completed_on: &str) -> Result<Vec<Task>, AppError> {
     let mut statement = connection.prepare(&format!(
         "{SELECT_TASK}
          WHERE t.completed_on = ?1
          ORDER BY t.completed_at DESC"
     ))?;
-    collect(&mut statement, [completed_on], today)
+    collect(&mut statement, [completed_on])
 }
 
 pub fn list_range(
     connection: &Connection,
     start: &str,
     end: &str,
-    today: &str,
 ) -> Result<Vec<Task>, AppError> {
     let mut statement = connection.prepare(&format!(
         "{SELECT_TASK}
@@ -154,7 +118,7 @@ pub fn list_range(
                   CASE WHEN t.completed_at IS NULL AND t.sort_order IS NOT NULL THEN 0 ELSE 1 END ASC,
                   t.sort_order ASC, t.priority DESC, t.created_at ASC"
     ))?;
-    collect(&mut statement, [start, end], today)
+    collect(&mut statement, [start, end])
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -164,14 +128,12 @@ pub struct DaySummary {
     pub total: i64,
     pub completed: i64,
     pub pending: i64,
-    pub carried: i64,
 }
 
 pub fn search(
     connection: &Connection,
     query: &str,
     limit: u32,
-    today: &str,
 ) -> Result<Vec<Task>, AppError> {
     let mut statement = connection.prepare(&format!(
         "{SELECT_TASK}
@@ -180,26 +142,24 @@ pub fn search(
                   t.scheduled_date DESC, t.created_at DESC
          LIMIT ?2"
     ))?;
-    collect(&mut statement, params![query, limit.clamp(1, 50)], today)
+    collect(&mut statement, params![query, limit.clamp(1, 50)])
 }
 
 pub fn summary_range(
     connection: &Connection,
     start: &str,
     end: &str,
-    today: &str,
 ) -> Result<Vec<DaySummary>, AppError> {
     let mut statement = connection.prepare(
         "SELECT scheduled_date,
                 COUNT(*) AS total,
-                SUM(CASE WHEN completed_at IS NOT NULL THEN 1 ELSE 0 END) AS completed,
-                SUM(CASE WHEN completed_at IS NULL AND scheduled_date < ?3 THEN 1 ELSE 0 END) AS carried
+                SUM(CASE WHEN completed_at IS NOT NULL THEN 1 ELSE 0 END) AS completed
          FROM tasks
          WHERE scheduled_date BETWEEN ?1 AND ?2
          GROUP BY scheduled_date
          ORDER BY scheduled_date ASC",
     )?;
-    let rows = statement.query_map(params![start, end, today], |row| {
+    let rows = statement.query_map(params![start, end], |row| {
         let total: i64 = row.get(1)?;
         let completed: i64 = row.get(2)?;
         Ok(DaySummary {
@@ -207,7 +167,6 @@ pub fn summary_range(
             total,
             completed,
             pending: total - completed,
-            carried: row.get(3)?,
         })
     })?;
     let mut summaries = Vec::new();
@@ -255,7 +214,7 @@ pub fn create(
          VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6, ?7, ?7)",
         params![id, title, scope_id, scheduled_date, priority, sort_order, now],
     )?;
-    find_by_id(connection, &id, &today_local())?
+    find_by_id(connection, &id)?
         .ok_or_else(|| AppError::new("not_found", "Task not found after creation."))
 }
 
@@ -267,7 +226,7 @@ pub fn update(
     scheduled_date: &str,
     priority: i64,
 ) -> Result<Task, AppError> {
-    let existing = find_by_id(connection, id, &today_local())?
+    let existing = find_by_id(connection, id)?
         .ok_or_else(|| AppError::new("not_found", "Task not found."))?;
     let title = title.trim();
     if title.is_empty() {
@@ -301,7 +260,7 @@ pub fn update(
         ],
     )?;
 
-    find_by_id(connection, id, &today_local())?
+    find_by_id(connection, id)?
         .ok_or_else(|| AppError::new("not_found", "Task not found after update."))
         .map(|mut task| {
             // Keep the immutable occurrence date explicit even though it was not
@@ -312,7 +271,7 @@ pub fn update(
 }
 
 pub fn set_completed(connection: &Connection, id: &str, completed: bool) -> Result<Task, AppError> {
-    if find_by_id(connection, id, &today_local())?.is_none() {
+    if find_by_id(connection, id)?.is_none() {
         return Err(AppError::new("not_found", "Task not found."));
     }
 
@@ -333,7 +292,7 @@ pub fn set_completed(connection: &Connection, id: &str, completed: bool) -> Resu
         )?;
     }
 
-    find_by_id(connection, id, &today_local())?
+    find_by_id(connection, id)?
         .ok_or_else(|| AppError::new("not_found", "Task not found after completion."))
 }
 
@@ -389,7 +348,6 @@ pub struct TodayStats {
     pub total: i64,
     pub completed: i64,
     pub pending: i64,
-    pub carried: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -397,14 +355,12 @@ pub struct TodayStats {
 pub struct TodayPayload {
     pub date: String,
     pub tasks: Vec<Task>,
-    pub carried: Vec<Task>,
     pub completed_today: Vec<Task>,
     pub stats: TodayStats,
 }
 
 pub fn today_payload(connection: &Connection, today: &str) -> Result<TodayPayload, AppError> {
     let tasks = list_today(connection, today)?;
-    let carried = list_carried(connection, today)?;
     let completed_today = list_completed_today(connection, today)?;
     let completed = tasks
         .iter()
@@ -415,13 +371,11 @@ pub fn today_payload(connection: &Connection, today: &str) -> Result<TodayPayloa
     Ok(TodayPayload {
         date: today.to_string(),
         tasks,
-        carried: carried.clone(),
         completed_today,
         stats: TodayStats {
             total,
             completed,
             pending: total - completed,
-            carried: carried.len() as i64,
         },
     })
 }
@@ -448,7 +402,6 @@ mod tests {
         let today = crate::time::today_local();
         let task = create(&connection, "Solve CSES", None, &today, 0).expect("create");
         assert_eq!(task.original_scheduled_date, today);
-        assert!(!task.carried);
 
         let done = set_completed(&connection, &task.id, true).expect("complete");
         assert!(done.completed_at.is_some());
@@ -473,32 +426,16 @@ mod tests {
     }
 
     #[test]
-    fn carried_days_are_derived_from_original_schedule() {
-        let connection = connection();
-        let task = create(&connection, "Old task", None, "2026-11-24", 0).expect("create");
-        let mut statement = connection
-            .prepare(&format!("{SELECT_TASK} WHERE t.id = ?1"))
-            .expect("prepare");
-        let loaded = statement
-            .query_row([&task.id], |row| map_task(row, "2026-11-28"))
-            .expect("load");
-        assert_eq!(loaded.carry_forward_days, 4);
-        assert!(loaded.carried);
-    }
-
-    #[test]
-    fn today_payload_separates_sections() {
+    fn today_payload_only_contains_tasks_scheduled_today() {
         let connection = connection();
         create(&connection, "Today", None, "2026-11-28", 0).expect("today");
-        create(&connection, "Carried", None, "2026-11-24", 0).expect("carried");
+        create(&connection, "Old", None, "2026-11-24", 0).expect("old");
         let done = create(&connection, "Done", None, "2026-11-25", 0).expect("done");
         set_completed(&connection, &done.id, true).expect("complete");
-        // Completion is stamped with the real local day; only assert the
-        // structural sections that do not depend on the wall clock.
         let payload = today_payload(&connection, "2026-11-28").expect("payload");
         assert_eq!(payload.tasks.len(), 1);
-        assert_eq!(payload.carried.len(), 1);
-        assert_eq!(payload.stats.carried, 1);
+        assert_eq!(payload.tasks[0].title, "Today");
+        assert_eq!(payload.stats.total, 1);
     }
 
     #[test]
@@ -506,11 +443,11 @@ mod tests {
         let connection = connection();
         create(&connection, "Solve CSES problems", None, "2026-11-28", 0).expect("a");
         create(&connection, "Read Rust book", None, "2026-11-27", 0).expect("b");
-        let results = search(&connection, "cses", 10, "2026-11-28").expect("search");
+        let results = search(&connection, "cses", 10).expect("search");
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].title, "Solve CSES problems");
         assert!(
-            search(&connection, "missing", 10, "2026-11-28")
+            search(&connection, "missing", 10)
                 .expect("search")
                 .is_empty()
         );
@@ -525,11 +462,11 @@ mod tests {
         set_completed(&connection, &b.id, true).expect("complete");
 
         let range =
-            list_range(&connection, "2026-11-01", "2026-11-07", "2026-11-04").expect("range");
+            list_range(&connection, "2026-11-01", "2026-11-07").expect("range");
         assert_eq!(range.len(), 3);
 
         let summary =
-            summary_range(&connection, "2026-11-01", "2026-11-07", "2026-11-04").expect("summary");
+            summary_range(&connection, "2026-11-01", "2026-11-07").expect("summary");
         let day = summary
             .iter()
             .find(|day| day.date == "2026-11-02")
@@ -537,7 +474,6 @@ mod tests {
         assert_eq!(day.total, 2);
         assert_eq!(day.completed, 1);
         assert_eq!(day.pending, 1);
-        assert_eq!(day.carried, 1);
     }
     #[test]
     fn manual_reorder_controls_pending_order() {
@@ -547,7 +483,7 @@ mod tests {
         let c = create(&connection, "C", None, "2026-11-28", 0).expect("c");
 
         reorder(&mut connection, &[c.id.clone(), a.id.clone(), b.id.clone()]).expect("reorder");
-        let tasks = list_for_date(&connection, "2026-11-28", "2026-11-28").expect("list");
+        let tasks = list_for_date(&connection, "2026-11-28").expect("list");
         assert_eq!(
             tasks
                 .iter()
@@ -565,7 +501,7 @@ mod tests {
         reorder(&mut connection, &[b.id.clone(), a.id.clone()]).expect("reorder");
 
         create(&connection, "C", None, "2026-11-28", 0).expect("c");
-        let tasks = list_for_date(&connection, "2026-11-28", "2026-11-28").expect("list");
+        let tasks = list_for_date(&connection, "2026-11-28").expect("list");
         assert_eq!(
             tasks
                 .iter()

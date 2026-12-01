@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::RwLock;
+use std::sync::atomic::AtomicBool;
 
 use rusqlite::Connection;
 
@@ -39,4 +40,8 @@ pub struct AppState {
     pub shortcut: Mutex<ShortcutStatus>,
     pub sync: Arc<SyncController>,
     pub pending_open_note: Mutex<Option<String>>,
+    /// Set once a frontend has asked for pending OS file opens. After that an
+    /// already-running window can receive `growlog:open-note` directly instead
+    /// of leaving the request queued for a future window to pick up.
+    pub ui_ready: AtomicBool,
 }

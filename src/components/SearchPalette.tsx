@@ -26,8 +26,11 @@ import {
 } from "lucide-react";
 import {
   listNotes,
+  openSystemApp,
+  searchSystemApps,
   searchTasks,
   type NoteSummary,
+  type SystemApp,
   type Task,
 } from "@/lib/api";
 import { navigate, type PageKey } from "@/lib/router";
@@ -36,8 +39,10 @@ import { evaluateExpression, formatCalculation } from "@/lib/calculator";
 import { useToast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { SearchSnippet } from "@/components/SearchSnippet";
+import { AppIcon } from "@/components/AppIcon";
 
 type Result =
+  | { kind: "app"; app: SystemApp }
   | { kind: "task"; task: Task }
   | { kind: "note"; note: NoteSummary }
   | { kind: "calc"; expression: string; value: string }
@@ -63,6 +68,15 @@ const PAGES: {
   { key: "recurring", label: "Recurring", description: "Repeating tasks", icon: Repeat },
   { key: "settings", label: "Settings", description: "Preferences and backups", icon: SettingsIcon },
 ];
+
+function matchScore(text: string, needle: string) {
+  const value = text.toLowerCase();
+  if (value === needle) return 1_000;
+  if (value.startsWith(needle)) return 700;
+  if (value.split(/\s+/).some((word) => word.startsWith(needle))) return 500;
+  if (value.includes(needle)) return 300;
+  return 0;
+}
 
 function noteDate(value: string) {
   const date = new Date(value);
@@ -125,11 +139,11 @@ export function SearchPalette({
   }, [onClose, open]);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebounced(query.trim()), 160);
+    const timer = window.setTimeout(() => setDebounced(query.trim()), 70);
     return () => window.clearTimeout(timer);
   }, [query]);
 
-  const searchEnabled = open && debounced.length >= 2;
+  const searchEnabled = open && debounced.length > 0;
   const tasksQuery = useQuery({
     queryKey: ["search", "tasks", debounced],
     queryFn: () => searchTasks(debounced, 8),
@@ -143,12 +157,33 @@ export function SearchPalette({
     enabled: searchEnabled,
     staleTime: 10_000,
   });
+  const appsQuery = useQuery({
+    queryKey: ["search", "apps", debounced],
+    queryFn: () => searchSystemApps(debounced, 6),
+    enabled: searchEnabled,
+    staleTime: 60_000,
+  });
 
   const tasks = tasksQuery.data ?? [];
-  const notes = (notesQuery.data ?? []).slice(0, 8);
+  const needle = debounced.toLowerCase();
+  const notes = useMemo(() => {
+    const ranked = [...(notesQuery.data ?? [])];
+    ranked.sort((left, right) => {
+      const titleDelta =
+        matchScore(right.title, needle) - matchScore(left.title, needle);
+      if (titleDelta !== 0) return titleDelta;
+      const bodyDelta =
+        matchScore(right.snippet ?? "", needle) -
+        matchScore(left.snippet ?? "", needle);
+      if (bodyDelta !== 0) return bodyDelta;
+      return right.updatedAt.localeCompare(left.updatedAt);
+    });
+    return ranked.slice(0, 8);
+  }, [needle, notesQuery.data]);
+  const apps = appsQuery.data ?? [];
   const pageMatches = useMemo(() => {
     const needle = debounced.toLowerCase();
-    if (!needle) return PAGES;
+    if (!needle) return [];
     return PAGES.filter(
       (page) =>
         page.label.toLowerCase().includes(needle) ||
@@ -171,6 +206,7 @@ export function SearchPalette({
       ...(calculation ? [calculation] : []),
       ...notes.map((note) => ({ kind: "note" as const, note })),
       ...tasks.map((task) => ({ kind: "task" as const, task })),
+      ...apps.map((app) => ({ kind: "app" as const, app })),
       ...pageMatches.map((page) => ({
         kind: "page" as const,
         page: page.key,
@@ -179,12 +215,13 @@ export function SearchPalette({
         icon: page.icon,
       })),
     ],
-    [calculation, notes, pageMatches, tasks],
+    [apps, calculation, notes, pageMatches, tasks],
   );
 
   useEffect(() => {
     setSelected(0);
   }, [
+    apps.length,
     calculation?.value,
     debounced,
     notes.length,
@@ -203,6 +240,16 @@ export function SearchPalette({
 
   const openResult = (result: Result | undefined) => {
     if (!result) return;
+    if (result.kind === "app") {
+      onClose();
+      void openSystemApp(result.app.desktopPath).catch((error: unknown) => {
+        pushToast(
+          error instanceof Error ? error.message : "The app could not open.",
+          "info",
+        );
+      });
+      return;
+    }
     if (result.kind === "calc") {
       const copy = navigator.clipboard?.writeText(result.value);
       if (copy) {
@@ -245,32 +292,42 @@ export function SearchPalette({
     }
   };
 
-  const loading = searchEnabled && (tasksQuery.isFetching || notesQuery.isFetching);
-  const error = tasksQuery.error ?? notesQuery.error;
-  const needsMore = debounced.length === 1;
-  const calcOffset = calculation ? 1 : 0;
+  const loading =
+    searchEnabled &&
+    (tasksQuery.isFetching || notesQuery.isFetching || appsQuery.isFetching);
+  const error = tasksQuery.error ?? notesQuery.error ?? appsQuery.error;
+  const calcOffset = 0;
+  const notesOffset = calcOffset + (calculation ? 1 : 0);
+  const tasksOffset = notesOffset + notes.length;
+  const appsOffset = tasksOffset + tasks.length;
+  const pagesOffset = appsOffset + apps.length;
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[90] flex items-start justify-center bg-black/35 px-4 pt-[12vh] backdrop-blur-md"
+      className="fixed inset-0 z-[90] flex items-center justify-center bg-black/35 px-4 py-6 backdrop-blur-md max-md:items-start max-md:bg-black/50 max-md:px-3 max-md:pb-4 max-md:pt-[9vh] max-md:backdrop-blur-sm"
       onMouseDown={onClose}
       role="presentation"
     >
       <div
-        className="animate-rise w-full max-w-[720px] overflow-hidden rounded-[24px] border border-line/80 bg-surface/95 shadow-[0_40px_120px_-30px_rgba(0,0,0,0.8)] backdrop-blur-xl"
+        className="animate-rise w-full max-w-[720px] overflow-hidden rounded-[24px] border border-line/80 bg-surface/95 backdrop-blur-sm max-md:rounded-2xl max-md:backdrop-blur-none"
         onMouseDown={(event) => event.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-label="Search Growlog"
       >
-        <div className="flex items-center gap-3 border-b border-line/70 px-5 py-4">
+        <div
+          className={cn(
+            "flex items-center gap-3 px-5 py-4 max-md:px-4 max-md:py-3",
+            debounced && "border-b border-line/70",
+          )}
+        >
           <Search className="h-5 w-5 shrink-0 text-faint" />
           <input
             ref={inputRef}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={onKeyDown}
-            placeholder="Search Growlog…"
+            placeholder="Search Anything"
             className="min-w-0 flex-1 border-0 bg-transparent text-base text-ink outline-none placeholder:text-faint"
           />
           {query ? (
@@ -298,30 +355,47 @@ export function SearchPalette({
           )}
         </div>
 
-        <div className="max-h-[min(500px,62vh)] overflow-y-auto p-2">
-          {error ? (
+        {debounced ? (
+          <>
+            <div className="max-h-[min(500px,62vh)] overflow-y-auto overscroll-contain p-2 max-md:max-h-[min(500px,62dvh)]">
+              {error ? (
             <div className="px-3 py-8 text-center text-xs text-danger">
               {error instanceof Error ? error.message : String(error)}
             </div>
           ) : results.length === 0 && !loading ? (
-            <div className="px-3 py-10 text-center text-xs text-faint">
-              {needsMore
-                ? "Keep typing to search notes and tasks."
-                : debounced
-                  ? `No results for “${debounced}”.`
-                  : "Search notes, tasks, and pages."}
-            </div>
+            debounced ? (
+              <div className="px-3 py-10 text-center">
+                <p className="text-[13px] font-medium text-ink">No results</p>
+                <p className="mt-1 text-[11px] text-faint">
+                  Nothing matches “{debounced}”.
+                </p>
+              </div>
+            ) : (
+              <div className="flex flex-col items-center justify-center px-6 pb-9 pt-6 text-center">
+                <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-surface-2/70 text-faint">
+                  <Search className="h-[19px] w-[19px]" strokeWidth={1.7} />
+                </span>
+                <p className="mt-3 text-[14px] font-medium text-ink">
+                  Search Anything
+                </p>
+                <p className="mt-1 text-[11px] text-faint">
+                  Start typing to search.
+                </p>
+              </div>
+            )
           ) : (
             <>
               {calculation ? (
                 <button
-                  id="search-result-0"
+                  id={`search-result-${calcOffset}`}
                   type="button"
                   onClick={() => openResult(calculation)}
-                  onMouseEnter={() => setSelected(0)}
+                  onMouseEnter={() => setSelected(calcOffset)}
                   className={cn(
                     "flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition",
-                    selected === 0 ? "bg-accent-soft" : "hover:bg-surface-2/60",
+                    selected === calcOffset
+                      ? "bg-accent-soft"
+                      : "hover:bg-surface-2/60",
                   )}
                 >
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-muted">
@@ -347,14 +421,14 @@ export function SearchPalette({
                 </div>
               ) : null}
               {notes.map((note, index) => {
-                const isSelected = selected === calcOffset + index;
+                const isSelected = selected === notesOffset + index;
                 return (
                   <button
                     key={note.id}
-                    id={`search-result-${calcOffset + index}`}
+                    id={`search-result-${notesOffset + index}`}
                     type="button"
                     onClick={() => openResult({ kind: "note", note })}
-                    onMouseEnter={() => setSelected(calcOffset + index)}
+                    onMouseEnter={() => setSelected(notesOffset + index)}
                     className={cn(
                       "flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-left transition",
                       isSelected ? "bg-accent-soft" : "hover:bg-surface-2/60",
@@ -386,7 +460,7 @@ export function SearchPalette({
                 </div>
               ) : null}
               {tasks.map((task, index) => {
-                const flatIndex = calcOffset + notes.length + index;
+                const flatIndex = tasksOffset + index;
                 const isSelected = selected === flatIndex;
                 return (
                   <button
@@ -429,13 +503,55 @@ export function SearchPalette({
                 );
               })}
 
+              {apps.length > 0 ? (
+                <div className="px-2 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-faint">
+                  Applications
+                </div>
+              ) : null}
+              {apps.map((app, index) => {
+                const isSelected = selected === appsOffset + index;
+                return (
+                  <button
+                    key={app.id}
+                    id={`search-result-${appsOffset + index}`}
+                    type="button"
+                    onClick={() => openResult({ kind: "app", app })}
+                    onMouseEnter={() => setSelected(appsOffset + index)}
+                    className={cn(
+                      "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition",
+                      isSelected ? "bg-accent-soft" : "hover:bg-surface-2/60",
+                    )}
+                  >
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-surface-2/70 p-1.5 text-muted">
+                      <AppIcon app={app} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[13px] font-medium text-ink">
+                        {app.name}
+                      </span>
+                      <span className="mt-0.5 block truncate text-[10px] text-faint">
+                        {app.description || "Application"}
+                      </span>
+                    </span>
+                    <span
+                      className={cn(
+                        "shrink-0 text-[10px] font-medium transition-opacity",
+                        isSelected ? "text-accent-strong" : "text-faint opacity-0",
+                      )}
+                    >
+                      Open
+                    </span>
+                  </button>
+                );
+              })}
+
               {pageMatches.length > 0 ? (
                 <div className="px-2 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-faint">
                   {debounced ? "Pages" : "Go to"}
                 </div>
               ) : null}
               {pageMatches.map((page, index) => {
-                const flatIndex = calcOffset + notes.length + tasks.length + index;
+                const flatIndex = pagesOffset + index;
                 const isSelected = selected === flatIndex;
                 const Icon = page.icon;
                 return (
@@ -476,16 +592,18 @@ export function SearchPalette({
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-line/70 px-4 py-2 text-[10px] text-faint">
-          <span className="flex items-center gap-2">
-            <span>↑ ↓ navigate</span>
-            <span className="inline-flex items-center gap-1">
-              <CornerDownLeft className="h-3 w-3" />
-              open
-            </span>
-          </span>
-          <span>Search, calculate, or jump</span>
-        </div>
+            <div className="flex items-center justify-between border-t border-line/70 px-4 py-2 text-[10px] text-faint">
+              <span className="flex items-center gap-2">
+                <span>↑ ↓ navigate</span>
+                <span className="inline-flex items-center gap-1">
+                  <CornerDownLeft className="h-3 w-3" />
+                  open
+                </span>
+              </span>
+              <span>Search, calculate, or jump</span>
+            </div>
+          </>
+        ) : null}
       </div>
     </div>,
     document.body,
