@@ -199,7 +199,7 @@ export function TodayPage({ name }: { name: string }) {
         </>
       )}
 
-      <DayIdeas date={todayDate} title="Today's Notes" mode="recent" />
+      <DayIdeas date={todayDate} title="Recently Viewed" mode="recent" />
 
       <TaskEditDialog
         open={Boolean(editing)}

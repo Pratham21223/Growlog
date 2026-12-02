@@ -15,7 +15,7 @@
 - **Own the calendar** — day, week, and month views, plus a **Today's Ideas** list of notes created today.
 - **Build momentum** — a 365-day activity heatmap, streaks, and weekly and monthly completion stats.
 - **Capture fast** — open a Markdown quick note from anywhere with **Ctrl+Alt+N**.
-- **Keep knowledge** — An editor over real `.md` files, organized by scope, with images, pins, and **Ctrl+K** search.
+- **Keep knowledge** — An editor over real `.md` files, organized by scope, with images, pins, and **Ctrl+ alt + K** search.
 - **Open Markdown anywhere** — use Growlog from the desktop file manager or Android “Open with”; external notes are imported into the vault.
 - **Stay close** — a pinnable desktop sticky note and **Ctrl+Alt+G** to bring Growlog forward.
 - **Make it yours** — light, dark, and automatic themes.
@@ -51,6 +51,15 @@
   <sub>A year of consistency: streaks, active days, and completed work.</sub>
 </p>
 
+## Keyboard Shortcuts
+
+| Shortcut         | Action                           |
+| ---------------- | -------------------------------- |
+| `Ctrl + Alt + G` | Open Growlog|
+| `Ctrl + Alt + K` | Global Spotlight Search          |
+| `Ctrl + Alt + N` | Global Quick Note                |
+| `Ctrl + Alt + S` | Global Toggle Sticky Note|
+
 ## Development
 
 Built with Tauri 2, React 19, TypeScript, and SQLite.
@@ -67,26 +76,12 @@ npm run tauri build    # build the Debian package
 
 ### Android
 
-Android builds use the same React UI and Rust backend. Install JDK 17, Android SDK
-platform/build-tools 37, NDK 27, and the four Rust Android targets, then:
-
 ```bash
 export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
 export ANDROID_HOME=$HOME/Android/Sdk
 export NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973
 npm run tauri android build -- --apk
 ```
-
-The universal release APK is written under `src-tauri/gen/android/app/build/outputs/apk/`.
-For a one-command build (environment detection, local signing key, copy to
-`dist/releases/` and `~/Downloads/`), use:
-
-```bash
-./scripts/build-android.sh
-```
-
-See [docs/SYNC_AND_ANDROID.md](docs/SYNC_AND_ANDROID.md) for the sync protocol,
-security model, signing, and device-testing notes.
 
 ## Project structure
 

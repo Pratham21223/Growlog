@@ -3,7 +3,6 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
   Flag,
-  GripVertical,
   Pencil,
   Plus,
   Trash2,
@@ -53,7 +52,6 @@ export function TaskRow({
   onDragEnd,
   onDragOver,
   onDrop,
-  onPointerDragStart,
 }: {
   task: Task;
   busy?: boolean;
@@ -123,19 +121,6 @@ export function TaskRow({
         dragOver && "bg-accent-soft/25 ring-1 ring-inset ring-accent/30",
       )}
     >
-      {canReorder ? (
-        <button
-          type="button"
-          aria-label={`Reorder ${task.title}`}
-          title="Drag to reorder"
-          onPointerDown={onPointerDragStart}
-          onDragStart={(event) => event.preventDefault()}
-          onClick={(event) => event.stopPropagation()}
-          className="mt-0.5 flex h-7 w-7 shrink-0 touch-none cursor-grab items-center justify-center rounded-lg text-faint transition hover:bg-surface-2 hover:text-ink active:cursor-grabbing md:hidden"
-        >
-          <GripVertical className="h-3.5 w-3.5" />
-        </button>
-      ) : null}
 
       <button
         type="button"
