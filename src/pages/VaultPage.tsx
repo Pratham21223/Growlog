@@ -1268,6 +1268,7 @@ function NoteEditorPage({
       ...new Set([...markdown.matchAll(pattern)].map((match) => match[1])),
     ];
     let repaired = markdown;
+    const replacements: Record<string, string> = {};
     for (const [index, source] of sources.entries()) {
       const response = await fetch(source);
       if (!response.ok) throw new Error("The pasted image could not be read.");
@@ -1285,12 +1286,14 @@ function NoteEditorPage({
         mimeType: file.type,
         dataBase64: await fileToBase64(file),
       });
-      repaired = repaired.split(source).join(`../${attachment.filePath}`);
+      const replacement = `../${attachment.filePath}`;
+      repaired = repaired.split(source).join(replacement);
+      replacements[source] = replacement;
     }
     if (/(?:blob:|data:image\/)/.test(repaired)) {
       throw new Error("Some pasted images could not be saved.");
     }
-    return repaired;
+    return { markdown: repaired, replacements };
   };
 
   const resolveImage = async (source: string) => {
@@ -1524,14 +1527,18 @@ function NoteEditorPage({
                     if (repairingImagesRef.current) return;
                     repairingImagesRef.current = true;
                     void repairEmbeddedImages(markdown)
-                      .then((repaired) => {
+                      .then(({ markdown: repaired, replacements }) => {
+                        // Swap the temporary URL inside the editor instead of
+                        // rebuilding it, so Ctrl+Z / Ctrl+Y keep the image
+                        // paste in a single undo step.
+                        if (!editorRef.current?.replaceImageSources(replacements)) {
+                          setEditorKey((value) => value + 1);
+                        }
                         setBody(repaired);
                         bodyRef.current = repaired;
                         loadedBodyRef.current = repaired;
                         setDirty(true);
                         setError(null);
-                        setEditorKey((value) => value + 1);
-                        pushToast("Pasted image saved to the vault.", "success");
                       })
                       .catch((cause) => {
                         setError(errorMessage(cause));

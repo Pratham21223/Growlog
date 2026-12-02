@@ -34,6 +34,7 @@ import { ImageLightbox } from "./ImageLightbox";
 
 export interface WysiwygEditorHandle {
   insertImage: (src: string, alt?: string) => void;
+  replaceImageSources: (sources: Record<string, string>) => boolean;
   focus: () => void;
 }
 
@@ -69,6 +70,52 @@ function imageFiles(data: DataTransfer | null): File[] {
     })
     .map((item) => item.getAsFile())
     .filter((file): file is File => Boolean(file));
+}
+
+const DATA_IMAGE_PATTERN = /^data:(image\/[^;,]+)(;base64)?,(.*)$/s;
+
+/**
+ * Some WebKitGTK clipboard payloads expose a pasted screenshot only as a
+ * `data:image/...` URL inside the HTML flavour. Turning those into files before
+ * Crepe inserts anything keeps the final vault path in the same undo step as
+ * the paste, instead of inserting a temporary URL and repairing it later.
+ */
+function dataUrlImageFiles(data: DataTransfer | null): File[] {
+  if (!data) return [];
+  const sources = new Set<string>();
+  const html = data.getData("text/html");
+  if (html) {
+    const parsed = new DOMParser().parseFromString(html, "text/html");
+    for (const image of parsed.querySelectorAll("img")) {
+      const src = image.getAttribute("src") ?? "";
+      if (src.startsWith("data:image/")) sources.add(src);
+    }
+  }
+  const plain = data.getData("text/plain").trim();
+  if (plain.startsWith("data:image/")) sources.add(plain);
+
+  const files: File[] = [];
+  for (const source of sources) {
+    const match = DATA_IMAGE_PATTERN.exec(source);
+    if (!match || !match[2]) continue;
+    try {
+      const binary = atob(match[3]);
+      const bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index += 1) {
+        bytes[index] = binary.charCodeAt(index);
+      }
+      const mime = match[1];
+      const extension = mime.split("/")[1]?.split("+")[0] || "png";
+      files.push(
+        new File([bytes], `pasted-image-${files.length + 1}.${extension}`, {
+          type: mime,
+        }),
+      );
+    } catch {
+      // Ignore malformed clipboard data and let the normal paste path handle it.
+    }
+  }
+  return files;
 }
 
 type ApplyPreview = (value: string | HTMLElement | null) => void;
@@ -653,6 +700,35 @@ const EditorInner = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>(
       ref,
       () => ({
         insertImage,
+        replaceImageSources: (sources) => {
+          const editor = get();
+          if (!editor) return false;
+          editor.action((ctx) => {
+            const view = ctx.get(editorViewCtx);
+            let transaction = view.state.tr;
+            view.state.doc.descendants((node, position) => {
+              const src = node.attrs.src;
+              if (
+                (node.type.name === "image" ||
+                  node.type.name === "image-block") &&
+                typeof src === "string" &&
+                sources[src]
+              ) {
+                transaction = transaction.setNodeAttribute(
+                  position,
+                  "src",
+                  sources[src],
+                );
+              }
+            });
+            if (transaction.docChanged) {
+              // This is only a storage URL swap for an image the user just
+              // inserted, so it should not create an extra undo step.
+              view.dispatch(transaction.setMeta("addToHistory", false));
+            }
+          });
+          return true;
+        },
         focus: () => {
           const editor = get();
           editor?.action((ctx) => ctx.get(editorViewCtx).focus());
@@ -682,7 +758,9 @@ const EditorInner = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>(
 
     const handlePaste = (event: ClipboardEvent<HTMLDivElement>) => {
       if (!uploadRef.current || readOnlyRef.current) return;
-      const files = imageFiles(event.clipboardData);
+      const direct = imageFiles(event.clipboardData);
+      const files =
+        direct.length > 0 ? direct : dataUrlImageFiles(event.clipboardData);
       if (files.length === 0) return;
       event.preventDefault();
       event.stopPropagation();
