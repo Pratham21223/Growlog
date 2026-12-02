@@ -67,7 +67,6 @@ function StickyNote() {
     payload?.tasks.filter(
       (task) => Boolean(task.completedAt) && task.scheduledDate === date,
     ) ?? [];
-  const completed = completedTasks.length;
 
   const invalidate = () => {
     void client.invalidateQueries({ queryKey: ["today"] });
@@ -308,13 +307,6 @@ function StickyNote() {
         </p>
       ) : null}
 
-      <footer className="flex shrink-0 items-center justify-between border-t border-line/70 px-3 py-2.5 text-[11px] text-faint">
-        <span>
-          {pending.length} open
-          {completed > 0 ? ` · ${completed} done` : ""}
-        </span>
-        <span className="uppercase tracking-[0.12em]">Growlog</span>
-      </footer>
     </div>
   );
 }
