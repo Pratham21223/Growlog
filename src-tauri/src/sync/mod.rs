@@ -153,13 +153,6 @@ impl SyncController {
     pub fn wake(&self) {
         self.wake.notify_waiters();
     }
-
-    pub async fn wait_for_wake(&self, seconds: u64) {
-        tokio::select! {
-            _ = tokio::time::sleep(std::time::Duration::from_secs(seconds)) => {}
-            _ = self.wake.notified() => {}
-        }
-    }
 }
 
 pub fn lan_sync_enabled(connection: &rusqlite::Connection) -> bool {

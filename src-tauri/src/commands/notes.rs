@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use tauri::{Manager, State};
+use tauri::State;
 
 use crate::db::repositories::scopes::Scope;
 use crate::error::AppError;
@@ -64,12 +64,7 @@ pub fn download_note_markdown(
     title: String,
     body: String,
 ) -> Result<String, AppError> {
-    let directory = app.path().download_dir().map_err(|error| {
-        AppError::new(
-            "paths",
-            format!("Cannot find the Downloads folder: {error}"),
-        )
-    })?;
+    let directory = super::download_directory(&app)?;
     let path = notes::export_markdown(&title, &body, &directory)?;
     Ok(path.display().to_string())
 }
@@ -102,13 +97,9 @@ pub fn create_note(
     scope_id: Option<String>,
     body: Option<String>,
 ) -> Result<NoteSummary, AppError> {
-    let connection = state
-        .db
-        .lock()
-        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
     let vault_path = vault_path(&state)?;
     notes::create_note(
-        &connection,
+        &state.db,
         &vault_path,
         &title,
         scope_id.as_deref(),
@@ -149,12 +140,8 @@ pub fn move_note(
     id: String,
     scope_id: Option<String>,
 ) -> Result<NoteDetail, AppError> {
-    let connection = state
-        .db
-        .lock()
-        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
     let vault_path = vault_path(&state)?;
-    notes::move_note(&connection, &vault_path, &id, scope_id.as_deref())
+    notes::move_note(&state.db, &vault_path, &id, scope_id.as_deref())
 }
 
 #[tauri::command]

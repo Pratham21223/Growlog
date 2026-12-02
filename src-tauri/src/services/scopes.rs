@@ -454,7 +454,7 @@ mod tests {
         let connection = connection();
         let vault = tempfile::tempdir().expect("vault");
         let scope = create(&connection, vault.path(), input("Operating Systems")).expect("scope");
-        let note = crate::services::notes::create_note(
+        let note = crate::services::notes::create_note_locked(
             &connection,
             vault.path(),
             "Scheduling",
@@ -501,7 +501,7 @@ mod tests {
         let connection = connection();
         let vault = tempfile::tempdir().expect("vault");
         let scope = create(&connection, vault.path(), input("Operating Systems")).expect("scope");
-        let note = crate::services::notes::create_note(
+        let note = crate::services::notes::create_note_locked(
             &connection,
             vault.path(),
             "Scheduling",
@@ -588,7 +588,7 @@ mod tests {
         let connection = connection();
         let vault = tempfile::tempdir().expect("vault");
         let source = create(&connection, vault.path(), input("CP")).expect("source");
-        let note = crate::services::notes::create_note(
+        let note = crate::services::notes::create_note_locked(
             &connection,
             vault.path(),
             "Graphs",
@@ -631,7 +631,7 @@ mod tests {
         let connection = connection();
         let vault = tempfile::tempdir().expect("vault");
         let source = create(&connection, vault.path(), input("CP")).expect("source");
-        let note = crate::services::notes::create_note(
+        let note = crate::services::notes::create_note_locked(
             &connection,
             vault.path(),
             "Graphs",

@@ -24,5 +24,5 @@ pub fn get_activity_day(state: State<'_, AppState>, date: String) -> Result<Vec<
         .db
         .lock()
         .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
-    tasks::list_completed_on(&connection, &date)
+    tasks::list_completed_scheduled_on(&connection, &date)
 }

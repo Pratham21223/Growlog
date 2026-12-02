@@ -12,7 +12,7 @@ use crate::services::notes as note_service;
 use crate::time::now_utc;
 use crate::vault::atomic_write;
 
-use super::protocol::{SyncChange, SyncConflictSummary};
+use super::protocol::SyncChange;
 
 const MAX_NOTE_BYTES: usize = 5 * 1024 * 1024;
 const MAX_ATTACHMENT_BYTES: usize = 20 * 1024 * 1024;
@@ -24,7 +24,6 @@ const MAX_BATCH_BYTES: usize = 30 * 1024 * 1024;
 pub struct ApplySummary {
     pub applied: usize,
     pub merged: usize,
-    pub conflicts: usize,
     pub rejected: Vec<(String, String)>,
 }
 
@@ -200,41 +199,6 @@ pub fn max_seq(connection: &Connection) -> Result<i64, AppError> {
         [],
         |row| row.get(0),
     )?)
-}
-
-pub fn count_conflicts(connection: &Connection) -> i64 {
-    connection
-        .query_row("SELECT COUNT(*) FROM sync_conflicts", [], |row| row.get(0))
-        .unwrap_or(0)
-}
-
-pub fn list_conflicts(
-    connection: &Connection,
-    limit: i64,
-) -> Result<Vec<SyncConflictSummary>, AppError> {
-    let mut statement = connection.prepare(
-        "SELECT id, entity_type, entity_id, local_revision, remote_revision, created_at
-         FROM sync_conflicts ORDER BY created_at DESC LIMIT ?1",
-    )?;
-    let rows = statement.query_map([limit.clamp(1, 100)], |row| {
-        Ok(SyncConflictSummary {
-            id: row.get(0)?,
-            entity_type: row.get(1)?,
-            entity_id: row.get(2)?,
-            local_revision: row.get(3)?,
-            remote_revision: row.get(4)?,
-            created_at: row.get(5)?,
-        })
-    })?;
-    let mut conflicts = Vec::new();
-    for row in rows {
-        conflicts.push(row?);
-    }
-    Ok(conflicts)
-}
-
-pub fn clear_conflicts(connection: &Connection) -> Result<usize, AppError> {
-    Ok(connection.execute("DELETE FROM sync_conflicts", [])?)
 }
 
 pub fn peer_state(connection: &Connection, peer_id: &str) -> Result<(i64, i64), AppError> {
@@ -1850,7 +1814,7 @@ mod tests {
             2,
         )
         .expect("task");
-        let note = note_service::create_note(
+        let note = note_service::create_note_locked(
             &left,
             left_vault.path(),
             "Graph Theory",
@@ -1946,7 +1910,7 @@ mod tests {
     #[test]
     fn note_image_and_attachment_body_sync_to_a_second_device() {
         let (left, mut right, left_vault, right_vault) = two_devices();
-        let note = note_service::create_note(
+        let note = note_service::create_note_locked(
             &left,
             left_vault.path(),
             "Image Note",
@@ -1983,8 +1947,8 @@ mod tests {
             right_vault.path(),
         );
         eprintln!("IMAGE SYNC: {summary:?}");
-        let detail =
-            note_service::read_note_locked(&right, right_vault.path(), &note.id).expect("read right");
+        let detail = note_service::read_note_locked(&right, right_vault.path(), &note.id)
+            .expect("read right");
         assert!(detail.body.contains(attachment.markdown.as_str()));
         let image = note_service::read_note_image(
             &right,
@@ -2029,7 +1993,6 @@ mod tests {
             &mut left,
             left_vault.path(),
         );
-        assert_eq!(left_to_right.conflicts + right_to_left.conflicts, 0);
 
         let left_title: String = left
             .query_row("SELECT title FROM tasks WHERE id = ?1", [&task.id], |row| {
@@ -2043,7 +2006,5 @@ mod tests {
             .expect("right title");
         assert_eq!(left_title, right_title, "both devices converge");
         assert!(left_title == "Left edit" || left_title == "Right edit");
-        assert_eq!(count_conflicts(&left), 0);
-        assert_eq!(count_conflicts(&right), 0);
     }
 }

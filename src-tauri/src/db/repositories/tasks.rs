@@ -88,29 +88,19 @@ pub fn list_today(connection: &Connection, today: &str) -> Result<Vec<Task>, App
     list_for_date(connection, today)
 }
 
-pub fn list_completed_today(connection: &Connection, today: &str) -> Result<Vec<Task>, AppError> {
-    let mut statement = connection.prepare(&format!(
-        "{SELECT_TASK}
-         WHERE t.completed_on = ?1 AND t.scheduled_date < ?1
-         ORDER BY t.completed_at DESC"
-    ))?;
-    collect(&mut statement, [today])
-}
-
-pub fn list_completed_on(connection: &Connection, completed_on: &str) -> Result<Vec<Task>, AppError> {
-    let mut statement = connection.prepare(&format!(
-        "{SELECT_TASK}
-         WHERE t.completed_on = ?1
-         ORDER BY t.completed_at DESC"
-    ))?;
-    collect(&mut statement, [completed_on])
-}
-
-pub fn list_range(
+pub fn list_completed_scheduled_on(
     connection: &Connection,
-    start: &str,
-    end: &str,
+    scheduled_date: &str,
 ) -> Result<Vec<Task>, AppError> {
+    let mut statement = connection.prepare(&format!(
+        "{SELECT_TASK}
+         WHERE t.scheduled_date = ?1 AND t.completed_at IS NOT NULL
+         ORDER BY t.completed_at ASC"
+    ))?;
+    collect(&mut statement, [scheduled_date])
+}
+
+pub fn list_range(connection: &Connection, start: &str, end: &str) -> Result<Vec<Task>, AppError> {
     let mut statement = connection.prepare(&format!(
         "{SELECT_TASK}
          WHERE t.scheduled_date BETWEEN ?1 AND ?2
@@ -130,11 +120,7 @@ pub struct DaySummary {
     pub pending: i64,
 }
 
-pub fn search(
-    connection: &Connection,
-    query: &str,
-    limit: u32,
-) -> Result<Vec<Task>, AppError> {
+pub fn search(connection: &Connection, query: &str, limit: u32) -> Result<Vec<Task>, AppError> {
     let mut statement = connection.prepare(&format!(
         "{SELECT_TASK}
          WHERE instr(lower(t.title), lower(?1)) > 0
@@ -226,8 +212,8 @@ pub fn update(
     scheduled_date: &str,
     priority: i64,
 ) -> Result<Task, AppError> {
-    let existing = find_by_id(connection, id)?
-        .ok_or_else(|| AppError::new("not_found", "Task not found."))?;
+    let existing =
+        find_by_id(connection, id)?.ok_or_else(|| AppError::new("not_found", "Task not found."))?;
     let title = title.trim();
     if title.is_empty() {
         return Err(AppError::new("validation", "Task title cannot be empty."));
@@ -271,12 +257,20 @@ pub fn update(
 }
 
 pub fn set_completed(connection: &Connection, id: &str, completed: bool) -> Result<Task, AppError> {
-    if find_by_id(connection, id)?.is_none() {
-        return Err(AppError::new("not_found", "Task not found."));
-    }
+    let existing =
+        find_by_id(connection, id)?.ok_or_else(|| AppError::new("not_found", "Task not found."))?;
 
     if completed {
-        let (completed_at, completed_on) = completion_stamp();
+        let (completed_at, actual_day) = completion_stamp();
+        // Keep completion attached to the day the task belongs to. Editing a
+        // task's title or ticking it off just after midnight should not move
+        // it into the next day's log. Future-dated tasks still complete on the
+        // day they are actually finished.
+        let completed_on = if existing.original_scheduled_date <= actual_day {
+            existing.original_scheduled_date.clone()
+        } else {
+            actual_day
+        };
         connection.execute(
             "UPDATE tasks
              SET completed_at = ?1, completed_on = ?2, updated_at = ?1
@@ -355,13 +349,11 @@ pub struct TodayStats {
 pub struct TodayPayload {
     pub date: String,
     pub tasks: Vec<Task>,
-    pub completed_today: Vec<Task>,
     pub stats: TodayStats,
 }
 
 pub fn today_payload(connection: &Connection, today: &str) -> Result<TodayPayload, AppError> {
     let tasks = list_today(connection, today)?;
-    let completed_today = list_completed_today(connection, today)?;
     let completed = tasks
         .iter()
         .filter(|task| task.completed_at.is_some())
@@ -371,7 +363,6 @@ pub fn today_payload(connection: &Connection, today: &str) -> Result<TodayPayloa
     Ok(TodayPayload {
         date: today.to_string(),
         tasks,
-        completed_today,
         stats: TodayStats {
             total,
             completed,
@@ -461,12 +452,10 @@ mod tests {
         create(&connection, "C", None, "2026-11-03", 0).expect("c");
         set_completed(&connection, &b.id, true).expect("complete");
 
-        let range =
-            list_range(&connection, "2026-11-01", "2026-11-07").expect("range");
+        let range = list_range(&connection, "2026-11-01", "2026-11-07").expect("range");
         assert_eq!(range.len(), 3);
 
-        let summary =
-            summary_range(&connection, "2026-11-01", "2026-11-07").expect("summary");
+        let summary = summary_range(&connection, "2026-11-01", "2026-11-07").expect("summary");
         let day = summary
             .iter()
             .find(|day| day.date == "2026-11-02")

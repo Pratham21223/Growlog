@@ -69,6 +69,21 @@ fn reconfigure_kwin() {
         .status();
 }
 
+fn write_sticky_layout_rule(config: &Path, group: &str) {
+    // Keep the sticky note on every virtual desktop, including desktops the
+    // user creates later. KWin represents "All desktops" as an empty desktop
+    // list forced by the rule. Also keep it out of the taskbar, pager and
+    // window switcher so it behaves like part of the desktop.
+    kwrite(config, group, "desktops", "");
+    kwrite(config, group, "desktopsrule", "2");
+    kwrite(config, group, "skiptaskbar", "true");
+    kwrite(config, group, "skiptaskbarrule", "2");
+    kwrite(config, group, "skippager", "true");
+    kwrite(config, group, "skippagerrule", "2");
+    kwrite(config, group, "skipswitcher", "true");
+    kwrite(config, group, "skipswitcherrule", "2");
+}
+
 fn write_sticky_kwin_rule(config: &Path, group: &str, position: (i32, i32), pinned: bool) {
     kwrite(config, group, "Description", "Growlog sticky note");
     kwrite(config, group, "title", "Growlog — Today");
@@ -92,11 +107,8 @@ fn write_sticky_kwin_rule(config: &Path, group: &str, position: (i32, i32), pinn
         kwrite(config, group, "below", "true");
         kwrite(config, group, "belowrule", "2");
     }
-    kwrite(config, group, "skiptaskbar", "true");
-    kwrite(config, group, "skiptaskbarrule", "2");
-    kwrite(config, group, "skipswitcher", "true");
-    kwrite(config, group, "skipswitcherrule", "2");
-    kwrite(config, group, "growlogVersion", "10");
+    write_sticky_layout_rule(config, group);
+    kwrite(config, group, "growlogVersion", "11");
 }
 
 fn set_sticky_kwin_pinned(pinned: bool) {
@@ -122,7 +134,8 @@ fn set_sticky_kwin_pinned(pinned: bool) {
             kwrite(&config, &group, "below", "true");
             kwrite(&config, &group, "belowrule", "2");
         }
-        kwrite(&config, &group, "growlogVersion", "10");
+        write_sticky_layout_rule(&config, &group);
+        kwrite(&config, &group, "growlogVersion", "11");
         reconfigure_kwin();
     }
 }
@@ -172,7 +185,7 @@ pub fn ensure_sticky_kwin_rule(app: &tauri::AppHandle) {
         if let Some(group) = sticky_kwin_rule(&config) {
             // Update rules created by older builds that computed the wrong size
             // or did not know about pinning.
-            if kread(&config, &group, "growlogVersion").as_deref() != Some("10") {
+            if kread(&config, &group, "growlogVersion").as_deref() != Some("11") {
                 write_sticky_kwin_rule(&config, &group, position, pinned);
                 reconfigure_kwin();
                 tracing::info!("updated KWin sticky note placement rule");
@@ -215,7 +228,8 @@ fn update_sticky_kwin_rule(position: (i32, i32)) {
             "position",
             &format!("{},{}", position.0, position.1),
         );
-        kwrite(&config, &group, "growlogVersion", "10");
+        write_sticky_layout_rule(&config, &group);
+        kwrite(&config, &group, "growlogVersion", "11");
         reconfigure_kwin();
     }
 }
@@ -417,9 +431,7 @@ pub fn open_note_in_window(app: &tauri::AppHandle, note_id: &str) -> Result<(), 
     let windows = app.webview_windows();
     let focused = windows
         .iter()
-        .find(|(label, window)| {
-            is_note_window_label(label) && window.is_focused().unwrap_or(false)
-        })
+        .find(|(label, window)| is_note_window_label(label) && window.is_focused().unwrap_or(false))
         .map(|(label, _)| label.clone());
 
     let label = focused

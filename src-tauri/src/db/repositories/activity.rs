@@ -59,11 +59,12 @@ pub fn counts_between(
     end: &str,
 ) -> Result<Vec<DayCount>, AppError> {
     let mut statement = connection.prepare(
-        "SELECT completed_on, COUNT(*)
+        "SELECT scheduled_date, COUNT(*)
          FROM tasks
-         WHERE completed_on BETWEEN ?1 AND ?2
-         GROUP BY completed_on
-         ORDER BY completed_on ASC",
+         WHERE completed_at IS NOT NULL
+           AND scheduled_date BETWEEN ?1 AND ?2
+         GROUP BY scheduled_date
+         ORDER BY scheduled_date ASC",
     )?;
     let rows = statement.query_map(params![start, end], |row| {
         Ok(DayCount {
@@ -84,7 +85,8 @@ fn count_completed_between(
     end: &str,
 ) -> Result<i64, AppError> {
     Ok(connection.query_row(
-        "SELECT COUNT(*) FROM tasks WHERE completed_on BETWEEN ?1 AND ?2",
+        "SELECT COUNT(*) FROM tasks
+         WHERE completed_at IS NOT NULL AND scheduled_date BETWEEN ?1 AND ?2",
         params![start, end],
         |row| row.get(0),
     )?)
@@ -96,7 +98,8 @@ fn count_active_days_between(
     end: &str,
 ) -> Result<i64, AppError> {
     Ok(connection.query_row(
-        "SELECT COUNT(DISTINCT completed_on) FROM tasks WHERE completed_on BETWEEN ?1 AND ?2",
+        "SELECT COUNT(DISTINCT scheduled_date) FROM tasks
+         WHERE completed_at IS NOT NULL AND scheduled_date BETWEEN ?1 AND ?2",
         params![start, end],
         |row| row.get(0),
     )?)
@@ -122,9 +125,9 @@ fn scheduled_summary(
 
 pub fn distinct_completed_dates(connection: &Connection) -> Result<Vec<NaiveDate>, AppError> {
     let mut statement = connection.prepare(
-        "SELECT DISTINCT completed_on FROM tasks
-         WHERE completed_on IS NOT NULL
-         ORDER BY completed_on ASC",
+        "SELECT DISTINCT scheduled_date FROM tasks
+         WHERE completed_at IS NOT NULL
+         ORDER BY scheduled_date ASC",
     )?;
     let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
     let mut dates = Vec::new();
@@ -236,11 +239,19 @@ mod tests {
         tasks::set_completed(&connection, &second.id, true).expect("complete second");
 
         let counts = counts_between(&connection, "2026-01-01", "2026-12-31").expect("counts");
-        let today = counts
+        let scheduled = counts
             .iter()
-            .find(|day| day.date == crate::time::today_local())
-            .expect("today count");
-        assert_eq!(today.completed, 2);
+            .find(|day| day.date == "2026-11-28")
+            .expect("scheduled day count");
+        assert_eq!(scheduled.completed, 2);
+    }
+
+    #[test]
+    fn completing_after_midnight_keeps_the_task_original_day() {
+        let connection = connection();
+        let task = tasks::create(&connection, "Late", None, "2026-11-28", 0).expect("task");
+        let done = tasks::set_completed(&connection, &task.id, true).expect("complete");
+        assert_eq!(done.completed_on.as_deref(), Some("2026-11-28"));
     }
 
     #[test]

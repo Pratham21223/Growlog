@@ -351,6 +351,79 @@ pub fn write_synced_note(
 }
 
 pub fn create_note(
+    db: &Mutex<Connection>,
+    vault_path: &Path,
+    title: &str,
+    scope_id: Option<&str>,
+    body: Option<&str>,
+) -> Result<NoteSummary, AppError> {
+    let scope = {
+        let connection = db
+            .lock()
+            .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+        match scope_id {
+            Some(id) => Some(scope_repo::find_by_id(&connection, id)?.ok_or_else(|| {
+                AppError::new("validation", "The selected scope does not exist.")
+            })?),
+            None => None,
+        }
+    };
+    let folder = scope
+        .as_ref()
+        .map(|scope| scope.slug.as_str())
+        .unwrap_or("Notes");
+    let slug = note_slug(title);
+    let (relative_path, absolute_path) = unique_note_path(vault_path, folder, &slug)?;
+
+    let id = uuid::Uuid::now_v7().to_string();
+    let now = now_utc();
+    let mut body = body.unwrap_or("").trim_end().to_string();
+    if !body.is_empty() {
+        body.push('\n');
+    }
+    let markdown = render_note(
+        &id,
+        title,
+        scope.as_ref().map(|scope| scope.slug.as_str()),
+        &now,
+        &now,
+        false,
+        &body,
+    );
+    atomic_write(&absolute_path, markdown.as_bytes())?;
+
+    let connection = db
+        .lock()
+        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+    let result = (|| -> Result<(), AppError> {
+        connection.execute(
+            "INSERT INTO notes
+                (id, title, scope_id, file_path, state, created_at, updated_at, file_modified_at)
+             VALUES (?1, ?2, ?3, ?4, 'active', ?5, ?5, ?6)",
+            params![
+                id,
+                title,
+                scope_id,
+                relative_path,
+                now,
+                mtime_ms(&absolute_path)
+            ],
+        )?;
+        let indexed = if body.is_empty() { title } else { &body };
+        reindex(&connection, &id, title, indexed)?;
+        Ok(())
+    })();
+
+    if let Err(error) = result {
+        let _ = fs::remove_file(&absolute_path);
+        return Err(error);
+    }
+
+    find_by_id(&connection, &id)?
+        .ok_or_else(|| AppError::new("not_found", "Note not found after creation."))
+}
+
+pub fn create_note_locked(
     connection: &Connection,
     vault_path: &Path,
     title: &str,
@@ -501,7 +574,9 @@ pub fn list_notes(
 pub fn list_recent(connection: &Connection, limit: i64) -> Result<Vec<NoteSummary>, AppError> {
     let limit = limit.clamp(1, 100);
     let mut statement = connection.prepare(&format!(
-        "{SELECT_NOTE} WHERE n.state != 'missing' ORDER BY n.created_at DESC LIMIT ?1"
+        "{SELECT_NOTE} WHERE n.state != 'missing'
+         ORDER BY COALESCE(n.last_viewed_at, n.updated_at) DESC, n.updated_at DESC
+         LIMIT ?1"
     ))?;
     let rows = statement.query_map([limit], map_note)?;
     let mut notes = Vec::new();
@@ -582,8 +657,7 @@ pub fn read_note(
         let connection = db
             .lock()
             .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
-        find_by_id(&connection, id)?
-            .ok_or_else(|| AppError::new("not_found", "Note not found."))?
+        find_by_id(&connection, id)?.ok_or_else(|| AppError::new("not_found", "Note not found."))?
     };
 
     let absolute = vault_path.join(&note.file_path);
@@ -674,6 +748,7 @@ pub fn read_note(
     })
 }
 
+#[cfg(test)]
 pub fn read_note_locked(
     connection: &Connection,
     vault_path: &Path,
@@ -759,7 +834,6 @@ pub fn read_note_locked(
         missing: false,
     })
 }
-
 
 pub fn save_note(
     db: &Mutex<Connection>,
@@ -919,23 +993,31 @@ pub fn save_note_locked(
 }
 
 pub fn move_note(
-    connection: &Connection,
+    db: &Mutex<Connection>,
     vault_path: &Path,
     id: &str,
     target_scope_id: Option<&str>,
 ) -> Result<NoteDetail, AppError> {
-    let note =
-        find_by_id(connection, id)?.ok_or_else(|| AppError::new("not_found", "Note not found."))?;
+    let note = {
+        let connection = db
+            .lock()
+            .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+        find_by_id(&connection, id)?.ok_or_else(|| AppError::new("not_found", "Note not found."))?
+    };
     if target_scope_id == note.scope_id.as_deref() {
-        return read_note_locked(connection, vault_path, id);
+        return read_note(db, vault_path, id);
     }
-    let target_scope =
+    let target_scope = {
+        let connection = db
+            .lock()
+            .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
         match target_scope_id {
-            Some(scope_id) => Some(scope_repo::find_by_id(connection, scope_id)?.ok_or_else(
+            Some(scope_id) => Some(scope_repo::find_by_id(&connection, scope_id)?.ok_or_else(
                 || AppError::new("validation", "The destination scope does not exist."),
             )?),
             None => None,
-        };
+        }
+    };
     let target_folder = target_scope
         .as_ref()
         .map(|scope| scope.slug.as_str())
@@ -954,8 +1036,11 @@ pub fn move_note(
         .unwrap_or("note");
     let (new_relative, new_absolute) = unique_note_path(vault_path, target_folder, slug)?;
     if new_absolute == old_absolute {
+        let connection = db
+            .lock()
+            .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
         return save_note_locked(
-            connection,
+            &connection,
             vault_path,
             id,
             &note.title,
@@ -999,24 +1084,28 @@ pub fn move_note(
         let _ = fs::rename(&new_absolute, &old_absolute);
         return Err(error);
     }
+    let modified = mtime_ms(&new_absolute);
 
-    let result = connection.execute(
+    let connection = db
+        .lock()
+        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
+    if let Err(error) = connection.execute(
         "UPDATE notes SET file_path = ?1, scope_id = ?2, updated_at = ?3, file_modified_at = ?4
          WHERE id = ?5",
-        params![
-            new_relative,
-            target_scope_id,
-            now,
-            mtime_ms(&new_absolute),
-            id
-        ],
-    );
-    if let Err(error) = result {
+        params![new_relative, target_scope_id, now, modified, id],
+    ) {
         let _ = fs::rename(&new_absolute, &old_absolute);
         return Err(AppError::from(error));
     }
 
-    read_note_locked(connection, vault_path, id)
+    let note = find_by_id(&connection, id)?
+        .ok_or_else(|| AppError::new("not_found", "Note not found after move."))?;
+    Ok(NoteDetail {
+        note,
+        body: body.to_string(),
+        file_modified_at: modified,
+        missing: false,
+    })
 }
 
 pub fn set_pinned(
@@ -1133,13 +1222,9 @@ pub fn archive_note_locked(
         .ok_or_else(|| AppError::new("not_found", "Note not found after archive update."))
 }
 
-pub fn delete_note(
-    db: &Mutex<Connection>,
-    vault_path: &Path,
-    id: &str,
-) -> Result<(), AppError> {
+pub fn delete_note(db: &Mutex<Connection>, vault_path: &Path, id: &str) -> Result<(), AppError> {
     let note = {
-        let mut connection = db
+        let connection = db
             .lock()
             .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
         find_by_id(&connection, id)?.ok_or_else(|| AppError::new("not_found", "Note not found."))?
@@ -1168,12 +1253,11 @@ pub fn delete_note(
     let attachments = vault_path.join("Attachments").join(id);
     if attachments.is_dir() {
         let target = trash.join("attachments");
-        fs::rename(&attachments, &target).map_err(|error| {
-            AppError::io(format!("Cannot move attachments for {}", id), error)
-        })?;
+        fs::rename(&attachments, &target)
+            .map_err(|error| AppError::io(format!("Cannot move attachments for {}", id), error))?;
     }
 
-    let mut connection = db
+    let connection = db
         .lock()
         .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
     connection.execute("DELETE FROM notes WHERE id = ?1", [id])?;
@@ -1617,13 +1701,12 @@ pub fn read_note_image(
             .map(|value| value.to_ascii_lowercase())
             .unwrap_or_default();
         let guessed_mime = mime_guess::from_path(&canonical).first_raw();
-        let mime = match guessed_mime {
-            Some(value) if value.starts_with("image/") => value,
-            _ => match attachment_mime_for_extension(&extension) {
-                Some(value) if value.starts_with("image/") => value,
-                _ => continue,
-            },
-        };
+        let is_image = guessed_mime.is_some_and(|value| value.starts_with("image/"))
+            || attachment_mime_for_extension(&extension)
+                .is_some_and(|value| value.starts_with("image/"));
+        if !is_image {
+            continue;
+        }
         // Return the canonical path instead of base64-encoding the whole file.
         // The frontend resolves it through Tauri's asset protocol, avoiding
         // large base64 strings in memory.
@@ -1706,7 +1789,7 @@ mod tests {
         )
         .expect("scope");
 
-        let note = create_note(
+        let note = create_note_locked(
             &connection,
             vault.path(),
             "Convex Hull Trick",
@@ -1746,8 +1829,8 @@ mod tests {
     fn creates_unscoped_notes_in_notes_folder() {
         let connection = connection();
         let vault = tempfile::tempdir().expect("vault");
-        let note =
-            create_note(&connection, vault.path(), "Python Decorators", None, None).expect("note");
+        let note = create_note_locked(&connection, vault.path(), "Python Decorators", None, None)
+            .expect("note");
         assert_eq!(note.file_path, "Notes/python-decorators.md");
         assert!(vault.path().join("Notes").is_dir());
     }
@@ -1756,8 +1839,10 @@ mod tests {
     fn note_file_names_are_unique() {
         let connection = connection();
         let vault = tempfile::tempdir().expect("vault");
-        let first = create_note(&connection, vault.path(), "Same", None, None).expect("first");
-        let second = create_note(&connection, vault.path(), "Same", None, None).expect("second");
+        let first =
+            create_note_locked(&connection, vault.path(), "Same", None, None).expect("first");
+        let second =
+            create_note_locked(&connection, vault.path(), "Same", None, None).expect("second");
         assert_eq!(first.file_path, "Notes/same.md");
         assert_eq!(second.file_path, "Notes/same-2.md");
     }
@@ -1766,8 +1851,8 @@ mod tests {
     fn read_and_save_preserve_frontmatter_and_detect_conflicts() {
         let connection = connection();
         let vault = tempfile::tempdir().expect("vault");
-        let note =
-            create_note(&connection, vault.path(), "Title", None, Some("Body")).expect("note");
+        let note = create_note_locked(&connection, vault.path(), "Title", None, Some("Body"))
+            .expect("note");
         let db = std::sync::Mutex::new(connection);
         let detail = read_note(&db, vault.path(), &note.id).expect("read");
         assert_eq!(detail.body.trim(), "Body");
@@ -1787,16 +1872,8 @@ mod tests {
         assert!(content.contains("title: \"Better title\""));
         assert!(content.contains("Body"));
 
-        let error = save_note(
-            &db,
-            vault.path(),
-            &note.id,
-            "Again",
-            "body",
-            Some(0),
-            false,
-        )
-        .expect_err("conflict");
+        let error = save_note(&db, vault.path(), &note.id, "Again", "body", Some(0), false)
+            .expect_err("conflict");
         assert_eq!(error.code, "conflict");
     }
 
@@ -1804,7 +1881,8 @@ mod tests {
     fn external_file_is_detected_and_reconciled() {
         let connection = connection();
         let vault = tempfile::tempdir().expect("vault");
-        let note = create_note(&connection, vault.path(), "External", None, None).expect("note");
+        let note =
+            create_note_locked(&connection, vault.path(), "External", None, None).expect("note");
         let path = vault.path().join(&note.file_path);
         fs::write(&path, "# External\n\nChanged outside the app.\n").expect("external write");
         let db = std::sync::Mutex::new(connection);
@@ -1830,7 +1908,7 @@ mod tests {
     fn lists_notes_by_creation_day_not_update_day() {
         let connection = connection();
         let vault = tempfile::tempdir().expect("vault");
-        let note = create_note(
+        let note = create_note_locked(
             &connection,
             vault.path(),
             "Today's idea",
@@ -1891,8 +1969,10 @@ mod tests {
     fn archive_delete_and_attachment_round_trip() {
         let connection = connection();
         let vault = tempfile::tempdir().expect("vault");
-        let note = create_note(&connection, vault.path(), "Assets", None, None).expect("note");
-        let archived = archive_note_locked(&connection, vault.path(), &note.id, true).expect("archive");
+        let note =
+            create_note_locked(&connection, vault.path(), "Assets", None, None).expect("note");
+        let archived =
+            archive_note_locked(&connection, vault.path(), &note.id, true).expect("archive");
         assert_eq!(archived.state, "archived");
 
         let attachment = save_attachment(
@@ -1928,7 +2008,8 @@ mod tests {
     fn common_image_formats_round_trip() {
         let connection = connection();
         let vault = tempfile::tempdir().expect("vault");
-        let note = create_note(&connection, vault.path(), "Images", None, None).expect("note");
+        let note =
+            create_note_locked(&connection, vault.path(), "Images", None, None).expect("note");
 
         let cases = [
             ("photo.jpeg", "image/jpeg"),

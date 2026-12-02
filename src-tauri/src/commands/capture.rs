@@ -20,17 +20,13 @@ pub fn capture_note(
     scope_id: Option<String>,
     body: Option<String>,
 ) -> Result<NoteSummary, AppError> {
-    let connection = state
-        .db
-        .lock()
-        .map_err(|_| AppError::new("db_lock", "The database lock is poisoned."))?;
     let vault_path = state
         .vault_path
         .read()
         .map_err(|_| AppError::new("vault_lock", "The vault path lock is poisoned."))?
         .clone();
     let note = notes::create_note(
-        &connection,
+        &state.db,
         &vault_path,
         &title,
         scope_id.as_deref(),

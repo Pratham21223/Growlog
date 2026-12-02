@@ -6,9 +6,9 @@ use std::sync::atomic::Ordering;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
 #[cfg(mobile)]
 use tauri::Emitter;
+use tauri::{AppHandle, Manager};
 use walkdir::WalkDir;
 
 use crate::db::repositories::scopes as scope_repo;
@@ -147,7 +147,7 @@ fn import_markdown_files_into_scope(
             skipped += 1;
             continue;
         }
-        match notes::create_note(connection, vault_path, &title, scope_id, Some(body)) {
+        match notes::create_note_locked(connection, vault_path, &title, scope_id, Some(body)) {
             Ok(_) => imported += 1,
             Err(error) => {
                 tracing::warn!(path = %path.display(), %error, "could not import Markdown file");
@@ -740,9 +740,7 @@ fn queue_paths(app: &AppHandle, paths: &[PathBuf]) -> Option<String> {
                 // lost, so keep a handoff for `take_pending_open_note`. Once a
                 // window is ready, deliver directly and leave nothing queued
                 // for a later window to open by accident.
-                if !ui_ready
-                    && let Ok(mut pending) = state.pending_open_note.lock()
-                {
+                if !ui_ready && let Ok(mut pending) = state.pending_open_note.lock() {
                     *pending = Some(note_id.clone());
                 }
                 show_note(app, &note_id);

@@ -125,14 +125,3 @@ impl SyncStatus {
         }
     }
 }
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SyncConflictSummary {
-    pub id: String,
-    pub entity_type: String,
-    pub entity_id: String,
-    pub local_revision: i64,
-    pub remote_revision: i64,
-    pub created_at: String,
-}

@@ -1,4 +1,4 @@
-use tauri::{Manager, State};
+use tauri::State;
 
 use crate::db::repositories::scopes::Scope;
 use crate::error::AppError;
@@ -23,12 +23,7 @@ pub fn export_scope_zip(
     state: State<'_, AppState>,
     scope_id: String,
 ) -> Result<ScopeExportInfo, AppError> {
-    let directory = app.path().download_dir().map_err(|error| {
-        AppError::new(
-            "paths",
-            format!("Cannot find the Downloads folder: {error}"),
-        )
-    })?;
+    let directory = super::download_directory(&app)?;
     let connection = state
         .db
         .lock()
