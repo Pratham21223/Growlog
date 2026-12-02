@@ -158,9 +158,9 @@ function QuickNote() {
       setScopeOpen(false);
       setEditorKey((value) => value + 1);
       setSaved(true);
-      window.setTimeout(() => {
-        void hideCaptureWindow();
-      }, 350);
+      // Hide immediately; the saved state remains only as a fallback if the
+      // native hide call fails.
+      void hideCaptureWindow();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
       setSaving(false);

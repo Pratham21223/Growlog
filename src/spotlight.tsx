@@ -158,11 +158,9 @@ function ResultRow({
 
 function Spotlight() {
   const inputRef = useRef<HTMLInputElement>(null);
-  const closeTimer = useRef<number | null>(null);
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
   const [selected, setSelected] = useState(0);
-  const [closing, setClosing] = useState(false);
   const appWindow = getCurrentWindow();
 
   useEffect(() => {
@@ -262,11 +260,6 @@ function Spotlight() {
   }, [debounced, results.length]);
 
   const focusSearch = () => {
-    if (closeTimer.current) {
-      window.clearTimeout(closeTimer.current);
-      closeTimer.current = null;
-    }
-    setClosing(false);
     setQuery("");
     setDebounced("");
     setSelected(0);
@@ -279,14 +272,13 @@ function Spotlight() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        closeWithAnimation();
+        dismiss();
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => {
       window.removeEventListener("keydown", onKeyDown, true);
       void unlisten.then((dispose) => dispose());
-      if (closeTimer.current) window.clearTimeout(closeTimer.current);
     };
   }, []);
 
@@ -294,22 +286,13 @@ function Spotlight() {
     let dispose: (() => void) | undefined;
     void getCurrentWindow()
       .onFocusChanged(({ payload }) => {
-        if (!payload) closeWithAnimation();
+        if (!payload) dismiss();
       })
       .then((unlisten) => {
         dispose = unlisten;
       });
     return () => dispose?.();
   }, []);
-
-  function closeWithAnimation() {
-    if (closeTimer.current) return;
-    setClosing(true);
-    closeTimer.current = window.setTimeout(() => {
-      closeTimer.current = null;
-      void hideSpotlightWindow();
-    }, 40);
-  }
 
   const dismiss = () => {
     void hideSpotlightWindow();
@@ -367,7 +350,6 @@ function Spotlight() {
       <div
         className={cn(
           "spotlight-panel w-full max-w-[760px] overflow-hidden rounded-[24px] border border-line/70 bg-surface/95 backdrop-blur-sm",
-          closing && "spotlight-closing",
         )}
       >
         <div className="flex items-center gap-3.5 px-5 py-4 sm:px-6">

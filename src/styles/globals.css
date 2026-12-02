@@ -134,8 +134,8 @@ button {
   border-radius: 999px;
 }
 
-/* Keep open/close feedback to a quick fade. Movement and scaling made the
-   search and quick-note surfaces feel slower than they are. */
+/* Keep the entry feedback to a quick fade. Closing is immediate so the
+   search and quick-note surfaces never add latency to Escape or focus loss. */
 @keyframes growlog-rise {
   from {
     opacity: 0;
@@ -158,21 +158,8 @@ button {
   }
 }
 
-@keyframes spotlight-out {
-  from {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
-  }
-}
-
 .spotlight-panel {
   animation: spotlight-in 75ms ease-out both;
-}
-
-.spotlight-closing {
-  animation: spotlight-out 45ms ease-in both;
 }
 
 .spotlight-results {
