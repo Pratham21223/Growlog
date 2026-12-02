@@ -404,6 +404,14 @@ export function listNotesTouchedOn(date: string) {
   return invoke<NoteSummary[]>("list_notes_touched_on", { date });
 }
 
+export function getDailyLearning(date: string) {
+  return invoke<string | null>("get_learning", { date });
+}
+
+export function saveDailyLearning(date: string, text: string) {
+  return invoke<string | null>("save_learning", { date, text });
+}
+
 export interface FolderImportResult {
   scope: Scope;
   imported: number;

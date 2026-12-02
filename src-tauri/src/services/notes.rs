@@ -430,6 +430,20 @@ pub fn create_note_locked(
     scope_id: Option<&str>,
     body: Option<&str>,
 ) -> Result<NoteSummary, AppError> {
+    create_note_named_locked(connection, vault_path, title, scope_id, body, None)
+}
+
+/// Create a note inside the normal vault hierarchy. When `file_stem` is set,
+/// the file keeps exactly that name (used by monthly learning notes); otherwise
+/// the title is slugified like every other note.
+pub(crate) fn create_note_named_locked(
+    connection: &Connection,
+    vault_path: &Path,
+    title: &str,
+    scope_id: Option<&str>,
+    body: Option<&str>,
+    file_stem: Option<&str>,
+) -> Result<NoteSummary, AppError> {
     let title = title.trim();
     if title.is_empty() {
         return Err(AppError::new("validation", "Note title cannot be empty."));
@@ -452,8 +466,24 @@ pub fn create_note_locked(
         .as_ref()
         .map(|scope| scope.slug.as_str())
         .unwrap_or("Notes");
-    let slug = note_slug(title);
-    let (relative_path, absolute_path) = unique_note_path(vault_path, folder, &slug)?;
+    let (relative_path, absolute_path) = match file_stem {
+        Some(stem) => {
+            let directory = vault_path.join(folder);
+            fs::create_dir_all(&directory).map_err(|error| {
+                AppError::io(format!("Cannot create {}", directory.display()), error)
+            })?;
+            let file_name = format!("{stem}.md");
+            let absolute = directory.join(&file_name);
+            if absolute.exists() {
+                return Err(AppError::new(
+                    "conflict",
+                    "A note with this file name already exists.",
+                ));
+            }
+            (format!("{folder}/{file_name}"), absolute)
+        }
+        None => unique_note_path(vault_path, folder, &note_slug(title))?,
+    };
 
     let id = uuid::Uuid::now_v7().to_string();
     let now = now_utc();
@@ -503,6 +533,14 @@ pub fn create_note_locked(
 pub fn find_by_id(connection: &Connection, id: &str) -> Result<Option<NoteSummary>, AppError> {
     let mut statement = connection.prepare(&format!("{SELECT_NOTE} WHERE n.id = ?1"))?;
     Ok(statement.query_row([id], map_note).optional()?)
+}
+
+pub fn find_by_file_path(
+    connection: &Connection,
+    file_path: &str,
+) -> Result<Option<NoteSummary>, AppError> {
+    let mut statement = connection.prepare(&format!("{SELECT_NOTE} WHERE n.file_path = ?1"))?;
+    Ok(statement.query_row([file_path], map_note).optional()?)
 }
 
 fn fts_query(query: &str) -> Option<String> {

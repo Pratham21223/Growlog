@@ -341,6 +341,8 @@ pub fn run() {
             commands::recurrence::stop_recurrence_rule,
             commands::recurrence::refresh_schedule,
             commands::capture::capture_note,
+            commands::learnings::get_learning,
+            commands::learnings::save_learning,
             commands::notes::list_recent_notes,
             commands::notes::list_notes_created_on,
             commands::notes::list_notes_touched_on,

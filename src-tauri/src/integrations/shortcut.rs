@@ -22,6 +22,10 @@ const NOTE_TRIGGER: &str = "CTRL+ALT+n";
 const SEARCH_SHORTCUT_ID: &str = "global-search";
 #[cfg(target_os = "linux")]
 const SEARCH_TRIGGER: &str = "CTRL+ALT+k";
+#[cfg(target_os = "linux")]
+const TOPMOST_SHORTCUT_ID: &str = "sticky-topmost";
+#[cfg(target_os = "linux")]
+const TOPMOST_TRIGGER: &str = "CTRL+ALT+s";
 
 #[cfg(all(target_os = "linux", debug_assertions))]
 const PORTAL_APP_ID: &str = "dev.growlog.dev";
@@ -76,12 +80,35 @@ fn register_plugin_shortcuts(app: &AppHandle) -> Result<(), String> {
         },
     );
 
+    let topmost_handle = app.clone();
+    let topmost = app.global_shortcut().on_shortcut(
+        "CommandOrControl+Alt+S",
+        move |_app, _shortcut, event| {
+            if event.state == ShortcutState::Pressed
+                && let Err(error) = crate::commands::windows::toggle_sticky_topmost(&topmost_handle)
+            {
+                tracing::warn!("global shortcut failed to toggle sticky always-on-top: {error}");
+            }
+        },
+    );
+
     let open_error = open.err();
     let note_error = note.err();
     let search_error = search.err();
+    let topmost_error = topmost.err();
     if open_error.is_none() && note_error.is_none() && search_error.is_none() {
-        tracing::info!("registered global shortcuts with the OS plugin");
-        set_status(app, "plugin", true, "Registered with the operating system.");
+        if let Some(error) = topmost_error {
+            tracing::warn!("Ctrl+Alt+S is unavailable: {error}");
+            set_status(
+                app,
+                "plugin",
+                true,
+                "Registered with the operating system, but Ctrl+Alt+S is already in use.",
+            );
+        } else {
+            tracing::info!("registered global shortcuts with the OS plugin");
+            set_status(app, "plugin", true, "Registered with the operating system.");
+        }
         Ok(())
     } else {
         Err(open_error
@@ -278,6 +305,8 @@ async fn register_portal(app: &AppHandle) -> Result<(), String> {
         NewShortcut::new(NOTE_SHORTCUT_ID, "New quick note").preferred_trigger(NOTE_TRIGGER),
         NewShortcut::new(SEARCH_SHORTCUT_ID, "Search Growlog and apps")
             .preferred_trigger(SEARCH_TRIGGER),
+        NewShortcut::new(TOPMOST_SHORTCUT_ID, "Toggle sticky note always on top")
+            .preferred_trigger(TOPMOST_TRIGGER),
     ];
     let request = shortcuts
         .bind_shortcuts(&session, &bindings, None, Default::default())
@@ -298,6 +327,9 @@ async fn register_portal(app: &AppHandle) -> Result<(), String> {
     let has_search = accepted
         .iter()
         .any(|shortcut| shortcut.id() == SEARCH_SHORTCUT_ID);
+    let has_topmost = accepted
+        .iter()
+        .any(|shortcut| shortcut.id() == TOPMOST_SHORTCUT_ID);
 
     for shortcut in accepted {
         tracing::info!(
@@ -311,14 +343,17 @@ async fn register_portal(app: &AppHandle) -> Result<(), String> {
         return Err("the desktop did not accept the shortcuts".to_string());
     }
 
+    let core_registered = has_open && has_note && has_search;
     set_status(
         app,
         "portal",
-        has_open && has_note && has_search,
-        if has_open && has_note && has_search {
+        core_registered,
+        if !core_registered {
+            "The desktop accepted only some of the shortcuts."
+        } else if has_topmost {
             "Registered through the desktop portal."
         } else {
-            "The desktop accepted only some of the shortcuts."
+            "Registered through the desktop portal, but Ctrl+Alt+S is already in use."
         },
     );
 
@@ -344,6 +379,10 @@ async fn register_portal(app: &AppHandle) -> Result<(), String> {
             && let Err(error) = crate::commands::windows::show_spotlight_window(app)
         {
             tracing::warn!("global shortcut failed to show search: {error}");
+        } else if id == TOPMOST_SHORTCUT_ID
+            && let Err(error) = crate::commands::windows::toggle_sticky_topmost(app)
+        {
+            tracing::warn!("global shortcut failed to toggle sticky always-on-top: {error}");
         }
     }
 

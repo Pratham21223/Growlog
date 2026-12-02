@@ -32,6 +32,7 @@ import {
 } from "@/lib/dates";
 import { Spinner } from "@/components/ui";
 import { DayIdeas } from "@/components/DayIdeas";
+import { DailyLearnings } from "@/components/DailyLearnings";
 import {
   DeleteTaskDialog,
   TaskComposer,
@@ -585,6 +586,8 @@ export function CalendarPage() {
         ) : null}
         </>
       ) : null}
+
+      <DailyLearnings date={selectedDate} />
 
       <DayIdeas date={today} title="Today's Ideas" />
 

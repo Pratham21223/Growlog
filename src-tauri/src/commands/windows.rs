@@ -664,8 +664,7 @@ pub fn get_sticky_pinned(app: tauri::AppHandle) -> Result<bool, AppError> {
 }
 
 #[cfg(desktop)]
-#[tauri::command]
-pub fn set_sticky_pinned(app: tauri::AppHandle, pinned: bool) -> Result<bool, AppError> {
+fn apply_sticky_pinned(app: &tauri::AppHandle, pinned: bool) -> Result<bool, AppError> {
     let state = app
         .try_state::<AppState>()
         .ok_or_else(|| AppError::new("state", "Application state is unavailable."))?;
@@ -683,6 +682,32 @@ pub fn set_sticky_pinned(app: tauri::AppHandle, pinned: bool) -> Result<bool, Ap
     window.set_always_on_top(pinned)?;
     set_sticky_kwin_pinned(pinned);
     Ok(pinned)
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+pub fn set_sticky_pinned(app: tauri::AppHandle, pinned: bool) -> Result<bool, AppError> {
+    apply_sticky_pinned(&app, pinned)
+}
+
+/// Toggle the sticky note's always-on-top state. Used by the global
+/// Ctrl+Alt+S shortcut so the shortcut works even when Growlog is not focused.
+#[cfg(desktop)]
+pub fn toggle_sticky_topmost(app: &tauri::AppHandle) -> Result<bool, AppError> {
+    let next = apply_sticky_pinned(app, !sticky_pinned(app))?;
+    let _ = app.emit("growlog:sticky-pinned", next);
+
+    if next {
+        let hidden = app
+            .get_webview_window("sticky")
+            .and_then(|window| window.is_visible().ok())
+            .map(|visible| !visible)
+            .unwrap_or(false);
+        if hidden {
+            show_sticky_window(app, false)?;
+        }
+    }
+    Ok(next)
 }
 
 #[cfg(mobile)]

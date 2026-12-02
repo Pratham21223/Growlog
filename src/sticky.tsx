@@ -4,6 +4,7 @@ import "@/styles/globals.css";
 import { StrictMode, useEffect, useRef, useState, type DragEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { listen } from "@tauri-apps/api/event";
 import { Check, Pin, Trash2, X } from "lucide-react";
 import {
   deleteTask,
@@ -38,11 +39,30 @@ function StickyNote() {
   const [overId, setOverId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pinned, setPinned] = useState(false);
+  const [pinNotice, setPinNotice] = useState<string | null>(null);
+  const pinNoticeTimer = useRef<number | undefined>(undefined);
+
+  const flashPinNotice = (value: boolean) => {
+    setPinNotice(value ? "Always on top" : "Always on top off");
+    window.clearTimeout(pinNoticeTimer.current);
+    pinNoticeTimer.current = window.setTimeout(() => setPinNotice(null), 1800);
+  };
 
   useEffect(() => {
     void getStickyPinned()
       .then(setPinned)
       .catch(() => undefined);
+    return () => window.clearTimeout(pinNoticeTimer.current);
+  }, []);
+
+  useEffect(() => {
+    const unlisten = listen<boolean>("growlog:sticky-pinned", (event) => {
+      setPinned(event.payload);
+      flashPinNotice(event.payload);
+    });
+    return () => {
+      void unlisten.then((dispose) => dispose());
+    };
   }, []);
 
   const togglePinned = async () => {
@@ -50,6 +70,7 @@ function StickyNote() {
     setPinned(next);
     try {
       await setStickyPinned(next);
+      flashPinNotice(next);
     } catch (cause) {
       setPinned(!next);
       setError(String(cause));
@@ -116,7 +137,7 @@ function StickyNote() {
   };
 
   return (
-    <div className="flex h-full flex-col overflow-hidden rounded-2xl border border-line/70 bg-surface/95 text-ink backdrop-blur">
+    <div className="relative flex h-full flex-col overflow-hidden rounded-2xl border border-line/70 bg-surface/95 text-ink backdrop-blur">
       <header
         data-tauri-drag-region
         onDoubleClick={() => void showMainWindow().catch(() => undefined)}
@@ -164,6 +185,11 @@ function StickyNote() {
           </button>
         </div>
       </header>
+      {pinNotice ? (
+        <div className="pointer-events-none absolute right-2 top-14 z-10 rounded-full border border-line bg-surface-2/95 px-2.5 py-1 text-[10px] font-medium text-muted shadow-sm">
+          {pinNotice}
+        </div>
+      ) : null}
 
       <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
         {todayQuery.isLoading ? (
