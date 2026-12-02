@@ -17,7 +17,7 @@ fn vault_path(state: &State<'_, AppState>) -> Result<PathBuf, AppError> {
 #[tauri::command]
 pub fn get_learning(state: State<'_, AppState>, date: String) -> Result<Option<String>, AppError> {
     let vault_path = vault_path(&state)?;
-    learnings::get_learning(&vault_path, &date)
+    learnings::get_learning(&state.db, &vault_path, &date)
 }
 
 #[tauri::command]
