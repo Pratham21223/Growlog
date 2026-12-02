@@ -5,6 +5,7 @@ import {
   applyPaletteVariables,
   buildMermaidThemeVariables,
   clearMermaidCache,
+  getCachedMermaidHtml,
   isMermaidLanguage,
   mermaidEmptyHtml,
   mermaidErrorHtml,
@@ -112,6 +113,47 @@ describe("renderMermaidWith", () => {
       palette: DEFAULT_LIGHT_PALETTE,
     });
     expect(render).toHaveBeenCalledTimes(1);
+  });
+
+  it("exposes cached diagrams synchronously per theme", async () => {
+    clearMermaidCache();
+    const fake = engine(
+      vi.fn().mockResolvedValue({ svg: '<svg id="cached"/>' }),
+    );
+    expect(
+      getCachedMermaidHtml("graph TD\nA-->B", { theme: "light" }),
+    ).toBeNull();
+
+    const result = await renderMermaidWith(fake, "graph TD\nA-->B", {
+      theme: "light",
+      palette: DEFAULT_LIGHT_PALETTE,
+    });
+    expect(getCachedMermaidHtml("graph TD\nA-->B", { theme: "light" })).toBe(
+      result.html,
+    );
+    expect(
+      getCachedMermaidHtml("graph TD\nA-->B", { theme: "dark" }),
+    ).toBeNull();
+  });
+
+  it("only initializes Mermaid when the theme configuration changes", async () => {
+    clearMermaidCache();
+    const fake = engine(vi.fn().mockResolvedValue({ svg: "<svg/>" }));
+    await renderMermaidWith(fake, "graph TD\nA-->B", {
+      theme: "light",
+      palette: DEFAULT_LIGHT_PALETTE,
+    });
+    await renderMermaidWith(fake, "graph TD\nB-->C", {
+      theme: "light",
+      palette: DEFAULT_LIGHT_PALETTE,
+    });
+    expect(fake.initialize).toHaveBeenCalledTimes(1);
+
+    await renderMermaidWith(fake, "graph TD\nC-->D", {
+      theme: "dark",
+      palette: DEFAULT_DARK_PALETTE,
+    });
+    expect(fake.initialize).toHaveBeenCalledTimes(2);
   });
 
   it("returns the parser message instead of throwing on invalid syntax", async () => {

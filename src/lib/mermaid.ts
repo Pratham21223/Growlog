@@ -362,6 +362,7 @@ export type MermaidRenderResult =
 let mermaidEnginePromise: Promise<MermaidEngine> | null = null;
 let renderCounter = 0;
 const renderCache = new Map<string, string>();
+const initializedConfigs = new WeakMap<MermaidEngine, string>();
 const MAX_CACHE_ENTRIES = 80;
 
 async function loadMermaidEngine(): Promise<MermaidEngine> {
@@ -371,12 +372,40 @@ async function loadMermaidEngine(): Promise<MermaidEngine> {
   return mermaidEnginePromise;
 }
 
+function cacheKey(theme: MermaidTheme, source: string): string {
+  return `${theme}\u0000${source}`;
+}
+
+function cacheGet(key: string): string | undefined {
+  const html = renderCache.get(key);
+  if (html === undefined) return undefined;
+  // Refresh insertion order so frequently opened notes keep their diagrams.
+  renderCache.delete(key);
+  renderCache.set(key, html);
+  return html;
+}
+
 function cacheSet(key: string, html: string) {
   if (renderCache.size >= MAX_CACHE_ENTRIES) {
     const oldest = renderCache.keys().next().value;
     if (oldest !== undefined) renderCache.delete(oldest);
   }
   renderCache.set(key, html);
+}
+
+/**
+ * Return an already-rendered diagram synchronously. The editor uses this to
+ * show a cached diagram immediately (without the loading state or debounce)
+ * when a note is reopened, a preview is toggled, or an edit is undone.
+ */
+export function getCachedMermaidHtml(
+  code: string,
+  options: MermaidRenderOptions = {},
+): string | null {
+  const source = code.trim();
+  if (!source) return mermaidEmptyHtml();
+  const theme = options.theme ?? currentMermaidTheme();
+  return cacheGet(cacheKey(theme, source)) ?? null;
 }
 
 function removeMermaidArtifacts(id: string) {
@@ -401,11 +430,16 @@ export async function renderMermaidWith(
     options.palette ??
     (theme === "dark" ? DEFAULT_DARK_PALETTE : DEFAULT_LIGHT_PALETTE);
   const fontFamily = options.fontFamily ?? "Inter, system-ui, sans-serif";
-  const cacheKey = `${theme}\u0000${source}`;
-  const cached = renderCache.get(cacheKey);
+  const key = cacheKey(theme, source);
+  const cached = cacheGet(key);
   if (cached) return { html: cached };
 
-  engine.initialize(createMermaidConfig(palette, theme, fontFamily));
+  const config = createMermaidConfig(palette, theme, fontFamily);
+  const configSignature = `${theme}\u0000${fontFamily}\u0000${Object.values(palette).join("\u0000")}`;
+  if (initializedConfigs.get(engine) !== configSignature) {
+    engine.initialize(config);
+    initializedConfigs.set(engine, configSignature);
+  }
 
   renderCounter += 1;
   const id = `growlog-mermaid-${renderCounter}`;
@@ -415,7 +449,7 @@ export async function renderMermaidWith(
       '<div class="mermaid-preview mermaid-preview-ready">' +
       applyPaletteVariables(svg, palette) +
       "</div>";
-    cacheSet(cacheKey, html);
+    cacheSet(key, html);
     return { html };
   } catch (cause) {
     const message =

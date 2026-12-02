@@ -21,6 +21,7 @@ import { callouts } from "@/lib/callouts";
 import { CODE_BLOCK_LANGUAGES } from "@/lib/codeLanguages";
 import {
   currentMermaidTheme,
+  getCachedMermaidHtml,
   isMermaidLanguage,
   mermaidEmptyHtml,
   mermaidErrorHtml,
@@ -147,6 +148,15 @@ function scheduleMermaidPreview(
       window.clearTimeout(pending.timer);
       pendingMermaidPreviews.delete(key);
     }
+  }
+
+  // A diagram that has already rendered for this theme is reused until the
+  // source changes. Apply it synchronously so reopening a note or toggling the
+  // preview does not flash a loading state or wait for another Mermaid render.
+  const cached = getCachedMermaidHtml(code, { theme: currentMermaidTheme() });
+  if (cached) {
+    applyPreview(cached);
+    return;
   }
 
   applyPreview(mermaidLoadingHtml());
