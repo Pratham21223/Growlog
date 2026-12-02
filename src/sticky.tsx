@@ -4,7 +4,7 @@ import "@/styles/globals.css";
 import { StrictMode, useEffect, useRef, useState, type DragEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Maximize2, Pin, Trash2, X } from "lucide-react";
+import { Check, Pin, Trash2, X } from "lucide-react";
 import {
   deleteTask,
   getStickyPinned,
@@ -153,15 +153,6 @@ function StickyNote() {
             )}
           >
             <Pin className={cn("h-3.5 w-3.5", pinned && "fill-current")} />
-          </button>
-          <button
-            type="button"
-            onClick={() => void showMainWindow().catch(() => undefined)}
-            aria-label="Open Growlog"
-            title="Open Growlog"
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-faint transition hover:bg-surface-2 hover:text-ink"
-          >
-            <Maximize2 className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
