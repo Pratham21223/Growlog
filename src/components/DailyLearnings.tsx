@@ -70,13 +70,11 @@ export function DailyLearnings({ date }: { date: string }) {
   };
 
   const statusLabel =
-    status === "saving"
-      ? "Saving…"
-      : status === "saved"
-        ? ""
-        : status === "error"
-          ? "Could not save"
-          : formatShortDate(date);
+    status === "idle"
+      ? formatShortDate(date)
+      : status === "error"
+        ? "Could not save"
+        : "";
 
   return (
     <section className="overflow-hidden rounded-2xl border border-line bg-surface">
