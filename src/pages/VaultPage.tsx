@@ -199,14 +199,12 @@ function NoteRow({
           {note.state === "archived" ? <Badge>Archived</Badge> : null}
           {note.state === "missing" ? <Badge tone="danger">Missing file</Badge> : null}
         </div>
-        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-faint">
-          <span>Updated {formatTimestamp(note.updatedAt)}</span>
-          {note.lastViewedAt ? (
-            <>
-              <span>·</span>
-              <span>viewed {formatTimestamp(note.lastViewedAt)}</span>
-            </>
-          ) : null}
+        <div className="mt-0.5 text-[10px] text-faint">
+          <span>
+            {note.lastViewedAt
+              ? `Viewed ${formatTimestamp(note.lastViewedAt)}`
+              : `Updated ${formatTimestamp(note.updatedAt)}`}
+          </span>
         </div>
         {note.snippet ? (
           <div className="mt-1 line-clamp-2 text-[10.5px] leading-4 text-muted">
