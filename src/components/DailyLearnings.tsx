@@ -73,7 +73,7 @@ export function DailyLearnings({ date }: { date: string }) {
     status === "saving"
       ? "Saving…"
       : status === "saved"
-        ? "Saved"
+        ? ""
         : status === "error"
           ? "Could not save"
           : formatShortDate(date);
