@@ -122,8 +122,6 @@ export function greetingFor(date: Date, name?: string | null) {
         ? "Good morning"
         : hour < 17
           ? "Good afternoon"
-          : hour < 22
-            ? "Good evening"
-            : "Good night";
+          : "Good evening"
   return name ? `${greeting}, ${name}` : greeting;
 }

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   getActivity,
@@ -159,6 +159,15 @@ function Heatmap({
     () => new Map(payload.days.map((day) => [day.date, day.completed])),
     [payload.days],
   );
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  // On phones the year is wider than the screen. Start at the newest week so
+  // today is visible immediately, while still allowing a swipe back in time.
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+    element.scrollLeft = element.scrollWidth;
+  }, [weeks]);
 
   const cells = useMemo(() => {
     return Array.from({ length: weeks * 7 }, (_, index) => {
@@ -218,8 +227,8 @@ function Heatmap({
         </div>
       </div>
 
-      <div className="mt-4 overflow-x-auto pb-1">
-        <div className="flex min-w-[620px] gap-2">
+      <div ref={scrollRef} className="mt-4 overflow-x-auto pb-1 md:overflow-x-visible">
+        <div className="flex min-w-[620px] gap-2 md:min-w-0">
         <div
           className="grid w-7 shrink-0 gap-[3px] pt-5 text-[9px] text-faint"
           style={{ gridTemplateRows: "repeat(7, minmax(0, 1fr))" }}
@@ -272,7 +281,7 @@ function Heatmap({
                   aria-pressed={selected}
                   className={cn(
                     "aspect-square w-full rounded-[3px] transition hover:scale-110 hover:ring-1 hover:ring-accent/60",
-                    selected && "ring-2 ring-accent ring-offset-1 ring-offset-surface",
+                    selected && "ring-1 ring-accent ring-offset-1 ring-offset-surface",
                   )}
                   style={{ backgroundColor: heatVar(cell.count) }}
                 />

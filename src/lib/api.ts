@@ -70,7 +70,6 @@ export interface TodayStats {
 export interface TodayPayload {
   date: string;
   tasks: Task[];
-  completedToday: Task[];
   stats: TodayStats;
 }
 

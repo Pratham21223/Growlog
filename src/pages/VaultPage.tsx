@@ -5,6 +5,8 @@ import {
   Archive,
   ArchiveRestore,
   ArrowLeft,
+  Check,
+  CheckSquare,
   Download,
   FilePlus2,
   FileText,
@@ -136,28 +138,52 @@ function NoteRow({
   note,
   onOpen,
   onPin,
+  onDelete,
+  selectable = false,
+  selected = false,
+  onSelect,
 }: {
   note: NoteSummary;
   onOpen: () => void;
   onPin: () => void;
+  onDelete?: () => void;
+  selectable?: boolean;
+  selected?: boolean;
+  onSelect?: () => void;
 }) {
   return (
     <div
       role="button"
       tabIndex={0}
-      onClick={onOpen}
+      onClick={selectable ? onSelect : onOpen}
+      aria-selected={selectable ? selected : undefined}
       onKeyDown={(event) => {
         if (event.target !== event.currentTarget) return;
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
-          onOpen();
+          if (selectable) onSelect?.();
+          else onOpen();
         }
       }}
       className="group flex w-full cursor-pointer items-start gap-3 border-t border-line px-4 py-3 text-left transition first:border-t-0 hover:bg-surface-2/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/35"
     >
-      <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-muted">
-        <FileText className="h-3.5 w-3.5" />
-      </span>
+      {selectable ? (
+        <span
+          className={cn(
+            "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition",
+            selected
+              ? "border-transparent bg-button text-button-ink"
+              : "border-line-strong bg-canvas text-transparent",
+          )}
+          aria-hidden="true"
+        >
+          <Check className="h-3 w-3" strokeWidth={3} />
+        </span>
+      ) : (
+        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-muted">
+          <FileText className="h-3.5 w-3.5" />
+        </span>
+      )}
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="truncate text-xs font-medium text-ink">{note.title}</span>
@@ -206,6 +232,20 @@ function NoteRow({
           strokeWidth={1.9}
         />
       </button>
+      {onDelete ? (
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onDelete();
+          }}
+          aria-label={`Delete ${note.title}`}
+          title="Delete note"
+          className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-faint transition hover:bg-danger/10 hover:text-danger"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -215,13 +255,31 @@ function NoteGroup({
   notes,
   onOpen,
   onPin,
+  onDelete,
+  selecting = false,
+  selectedIds,
+  onSelect,
 }: {
   title: string;
   notes: NoteSummary[];
   onOpen: (id: string) => void;
   onPin: (note: NoteSummary) => void;
+  onDelete?: (note: NoteSummary) => void;
+  selecting?: boolean;
+  selectedIds?: Set<string>;
+  onSelect?: (id: string) => void;
 }) {
+  const [visible, setVisible] = useState(5);
+  const firstId = notes[0]?.id;
+
+  useEffect(() => {
+    setVisible(5);
+  }, [firstId, notes.length]);
+
   if (notes.length === 0) return null;
+  const shown = notes.slice(0, visible);
+  const remaining = notes.length - shown.length;
+
   return (
     <section className="overflow-hidden rounded-2xl border border-line bg-surface">
       <div className="flex items-center justify-between gap-3 px-4 py-3">
@@ -230,14 +288,45 @@ function NoteGroup({
           {notes.length}
         </span>
       </div>
-      {notes.map((note) => (
+      {shown.map((note) => (
         <NoteRow
           key={note.id}
           note={note}
           onOpen={() => onOpen(note.id)}
           onPin={() => onPin(note)}
+          onDelete={onDelete ? () => onDelete(note) : undefined}
+          selectable={selecting}
+          selected={selectedIds?.has(note.id)}
+          onSelect={() => onSelect?.(note.id)}
         />
       ))}
+      {notes.length > 5 ? (
+        <div className="flex items-center justify-between gap-2 border-t border-line px-4 py-2">
+          <span className="text-[10px] text-faint">
+            Showing {shown.length} of {notes.length}
+          </span>
+          <div className="flex items-center gap-2">
+            {visible > 5 ? (
+              <button
+                type="button"
+                onClick={() => setVisible(5)}
+                className="rounded-lg px-2 py-1 text-[11px] font-medium text-muted transition hover:bg-surface-2 hover:text-ink"
+              >
+                Show less
+              </button>
+            ) : null}
+            {remaining > 0 ? (
+              <button
+                type="button"
+                onClick={() => setVisible((value) => value + 5)}
+                className="rounded-lg px-2 py-1 text-[11px] font-medium text-accent-strong transition hover:bg-accent-soft"
+              >
+                Next {Math.min(5, remaining)}
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -253,6 +342,12 @@ function VaultListPage() {
     null,
   );
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [selecting, setSelecting] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [deleteTarget, setDeleteTarget] = useState<{
+    ids: string[];
+    label: string;
+  } | null>(null);
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
   const reconciled = useRef(false);
@@ -305,7 +400,7 @@ function VaultListPage() {
   }, [notes, scopeFilter]);
 
   const pinnedNotes = useMemo(
-    () => filteredNotes.filter((note) => note.pinned).slice(0, 4),
+    () => filteredNotes.filter((note) => note.pinned).slice(0, 5),
     [filteredNotes],
   );
   const recentlyViewed = useMemo(
@@ -316,7 +411,7 @@ function VaultListPage() {
             a.lastViewedAt ?? a.updatedAt,
           ),
         )
-        .slice(0, 4),
+        .slice(0, 5),
     [filteredNotes],
   );
   const grouped = useMemo(() => {
@@ -347,6 +442,47 @@ function VaultListPage() {
   };
   const pin = (note: NoteSummary) =>
     pinMutation.mutate({ id: note.id, pinned: !note.pinned });
+  const toggleSelect = (id: string) => {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+  const stopSelecting = () => {
+    setSelecting(false);
+    setSelectedIds(new Set());
+  };
+  const askDelete = (note: NoteSummary) =>
+    setDeleteTarget({ ids: [note.id], label: note.title });
+  const askDeleteSelected = () => {
+    if (selectedIds.size === 0) return;
+    const ids = [...selectedIds];
+    setDeleteTarget({
+      ids,
+      label: `${ids.length} ${ids.length === 1 ? "note" : "notes"}`,
+    });
+  };
+  const deleteMutation = useMutation({
+    mutationFn: async (ids: string[]) => {
+      for (const id of ids) await deleteNote(id);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["notes"] });
+      void queryClient.invalidateQueries({ queryKey: ["today"] });
+      void queryClient.invalidateQueries({ queryKey: ["scopes"] });
+      pushToast(
+        deleteTarget && deleteTarget.ids.length > 1
+          ? "Notes moved to the vault trash."
+          : "Note moved to the vault trash.",
+        "success",
+      );
+      setDeleteTarget(null);
+      stopSelecting();
+    },
+    onError: (cause) => pushToast(errorMessage(cause), "error"),
+  });
   const scopes = scopesQuery.data ?? [];
   const selectedScope =
     scopes.find((scope) => scope.id === targetScope) ?? null;
@@ -392,6 +528,18 @@ function VaultListPage() {
                 <Archive className="h-4 w-4" />
               )}
               {selectedScope.archived ? "Unarchive scope" : "Archive scope"}
+            </Button>
+          ) : null}
+          {notes.length > 0 ? (
+            <Button
+              variant={selecting ? "primary" : "secondary"}
+              onClick={() => {
+                if (selecting) stopSelecting();
+                else setSelecting(true);
+              }}
+            >
+              <CheckSquare className="h-4 w-4" />
+              {selecting ? "Cancel" : "Select"}
             </Button>
           ) : null}
           <Button variant="secondary" onClick={() => setImportOpen(true)}>
@@ -456,6 +604,28 @@ function VaultListPage() {
         </div>
       ) : null}
 
+      {selecting ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent/30 bg-accent-soft/40 px-3 py-2 text-xs text-ink">
+          <span className="font-medium">
+            {selectedIds.size} selected
+          </span>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" size="sm" onClick={stopSelecting}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              disabled={selectedIds.size === 0}
+              onClick={askDeleteSelected}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Delete
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
       {notesQuery.isLoading ? (
         <div className="rounded-2xl border border-line bg-surface px-5 py-8">
           <Spinner label="Loading notes…" />
@@ -488,12 +658,24 @@ function VaultListPage() {
       ) : !debouncedSearch ? (
         <>
           <div className="grid gap-3 md:grid-cols-2">
-            <PinnedNotes notes={pinnedNotes} onOpen={openNote} onPin={pin} />
+            <PinnedNotes
+              notes={pinnedNotes}
+              onOpen={openNote}
+              onPin={pin}
+              onDelete={askDelete}
+              selecting={selecting}
+              selectedIds={selectedIds}
+              onSelect={toggleSelect}
+            />
             <NoteGroup
               title="Recently viewed"
               notes={recentlyViewed}
               onOpen={openNote}
               onPin={pin}
+              onDelete={askDelete}
+              selecting={selecting}
+              selectedIds={selectedIds}
+              onSelect={toggleSelect}
             />
           </div>
           <div className="flex flex-col gap-3">
@@ -504,6 +686,10 @@ function VaultListPage() {
                 notes={groupNotes}
                 onOpen={openNote}
                 onPin={pin}
+                onDelete={askDelete}
+                selecting={selecting}
+                selectedIds={selectedIds}
+                onSelect={toggleSelect}
               />
             ))}
           </div>
@@ -524,14 +710,46 @@ function VaultListPage() {
               note={note}
               onOpen={() => openNote(note.id, debouncedSearch)}
               onPin={() => pin(note)}
+              onDelete={() => askDelete(note)}
+              selectable={selecting}
+              selected={selectedIds.has(note.id)}
+              onSelect={() => toggleSelect(note.id)}
             />
           ))}
         </section>
       )}
 
-      <p className="text-center text-[11px] text-faint">
-        {filteredNotes.length} notes
-      </p>
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        title={deleteTarget && deleteTarget.ids.length > 1 ? "Delete notes?" : "Delete note?"}
+        description={
+          deleteTarget
+            ? `“${deleteTarget.label}” will be moved to vault/.trash. Nothing is permanently deleted.`
+            : undefined
+        }
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setDeleteTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              loading={deleteMutation.isPending}
+              onClick={() =>
+                deleteTarget && deleteMutation.mutate(deleteTarget.ids)
+              }
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Delete
+            </Button>
+          </>
+        }
+      >
+        <p className="text-xs leading-5 text-muted">
+          Trash files remain recoverable through the filesystem.
+        </p>
+      </Dialog>
 
       <ImportNotesDialog
         open={importOpen}
@@ -675,6 +893,7 @@ function NoteEditorPage({
   const [modifiedAt, setModifiedAt] = useState<number | null>(null);
   const [dirty, setDirty] = useState(false);
   const [editorKey, setEditorKey] = useState(0);
+  const bodyRef = useRef("");
   const loadedBodyRef = useRef("");
   const [conflict, setConflict] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -717,7 +936,7 @@ function NoteEditorPage({
   const pinMutation = useNotePin();
 
   const downloadMutation = useMutation({
-    mutationFn: () => downloadNoteMarkdown({ title, body }),
+    mutationFn: () => downloadNoteMarkdown({ title, body: bodyRef.current }),
     onSuccess: (path) => pushToast(`Markdown saved to ${path}`, "success"),
     onError: (cause) => setError(errorMessage(cause)),
   });
@@ -778,6 +997,7 @@ function NoteEditorPage({
       detail.note.title === latestRef.current.title;
     setTitle(detail.note.title);
     setBody(detail.body);
+    bodyRef.current = detail.body;
     setModifiedAt(detail.fileModifiedAt);
     loadedBodyRef.current = detail.body;
     loadedNoteIdRef.current = id;
@@ -823,6 +1043,7 @@ function NoteEditorPage({
       if (stillCurrent) {
         setTitle(detail.note.title);
         setBody(detail.body);
+        bodyRef.current = detail.body;
         setDirty(false);
       }
       if (!input.silent) pushToast("Note saved.", "success");
@@ -852,12 +1073,12 @@ function NoteEditorPage({
       force,
       silent,
       title,
-      body,
+      body: bodyRef.current,
       expectedModifiedAt: modifiedAt,
     });
   };
   saveRef.current = save;
-  latestRef.current = { title, body, modifiedAt, dirty, saving };
+  latestRef.current = { title, body: bodyRef.current, modifiedAt, dirty, saving };
   dirtyRef.current = dirty;
   currentNoteIdRef.current = id;
 
@@ -978,6 +1199,7 @@ function NoteEditorPage({
     if (result.data) {
       setTitle(result.data.note.title);
       setBody(result.data.body);
+      bodyRef.current = result.data.body;
       setModifiedAt(result.data.fileModifiedAt);
       loadedBodyRef.current = result.data.body;
       setEditorKey((value) => value + 1);
@@ -995,6 +1217,7 @@ function NoteEditorPage({
       queryClient.setQueryData(["notes", "detail", id], detail);
       setTitle(detail.note.title);
       setBody(detail.body);
+      bodyRef.current = detail.body;
       setModifiedAt(detail.fileModifiedAt);
       loadedBodyRef.current = detail.body;
       setDirty(false);
@@ -1305,6 +1528,7 @@ function NoteEditorPage({
                     void repairEmbeddedImages(markdown)
                       .then((repaired) => {
                         setBody(repaired);
+                        bodyRef.current = repaired;
                         loadedBodyRef.current = repaired;
                         setDirty(true);
                         setError(null);
@@ -1324,10 +1548,14 @@ function NoteEditorPage({
                       });
                     return;
                   }
-                  setBody(markdown);
+                  bodyRef.current = markdown;
+                  latestRef.current.body = markdown;
                   if (markdown !== loadedBodyRef.current) {
-                    setDirty(true);
-                    setError(null);
+                    if (!dirtyRef.current) {
+                      dirtyRef.current = true;
+                      setDirty(true);
+                    }
+                    if (error) setError(null);
                   }
                 }}
                 placeholder="Press / to insert blocks"
@@ -1387,10 +1615,18 @@ export function PinnedNotes({
   notes,
   onOpen,
   onPin,
+  onDelete,
+  selecting = false,
+  selectedIds,
+  onSelect,
 }: {
   notes: NoteSummary[];
   onOpen: (id: string) => void;
   onPin: (note: NoteSummary) => void;
+  onDelete?: (note: NoteSummary) => void;
+  selecting?: boolean;
+  selectedIds?: Set<string>;
+  onSelect?: (id: string) => void;
 }) {
   return (
     <section className="overflow-hidden rounded-2xl border border-line bg-surface">
@@ -1410,6 +1646,10 @@ export function PinnedNotes({
             note={note}
             onOpen={() => onOpen(note.id)}
             onPin={() => onPin(note)}
+            onDelete={onDelete ? () => onDelete(note) : undefined}
+            selectable={selecting}
+            selected={selectedIds?.has(note.id)}
+            onSelect={() => onSelect?.(note.id)}
           />
         ))
       ) : (

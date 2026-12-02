@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { RefreshCw, Repeat } from "lucide-react";
 import {
@@ -45,17 +45,7 @@ export function TodayPage({ name }: { name: string }) {
   const todayDate = payload?.date ?? todayISO();
   const date = fromISODate(todayDate);
   const thought = thoughtFor(todayDate, thoughtOffset);
-  const pendingToday = payload?.tasks.filter((task) => !task.completedAt) ?? [];
-  const completedToday = useMemo(() => {
-    const scheduled = payload?.tasks.filter((task) => task.completedAt) ?? [];
-    const completedElsewhere = payload?.completedToday ?? [];
-    const seen = new Set<string>();
-    return [...scheduled, ...completedElsewhere].filter((task) => {
-      if (seen.has(task.id)) return false;
-      seen.add(task.id);
-      return true;
-    });
-  }, [payload]);
+  const tasksToday = payload?.tasks ?? [];
   const stats = payload?.stats ?? { total: 0, completed: 0, pending: 0 };
   const busyId = toggle.isPending ? toggle.variables?.id ?? null : null;
 
@@ -190,7 +180,7 @@ export function TodayPage({ name }: { name: string }) {
         </div>
       ) : (
         <>
-          {pendingToday.length === 0 && completedToday.length === 0 ? (
+          {tasksToday.length === 0 ? (
             <TaskEmptyState onFocus={focusComposer} />
           ) : null}
 
@@ -198,7 +188,7 @@ export function TodayPage({ name }: { name: string }) {
             title="Today"
             subtitle="Tasks planned for this date."
             progress={{ completed: stats.completed, total: stats.total }}
-            tasks={pendingToday}
+            tasks={tasksToday}
             onToggle={toggleTask}
             onEdit={setEditing}
             onDelete={setDeleting}
@@ -206,22 +196,10 @@ export function TodayPage({ name }: { name: string }) {
             onReorder={(ids) => reorder.mutate(ids)}
           />
 
-          {completedToday.length > 0 ? (
-            <TaskSection
-              title="Completed today"
-              subtitle="Including tasks completed today."
-              tasks={completedToday}
-              onToggle={toggleTask}
-              onEdit={setEditing}
-              onDelete={setDeleting}
-              completedLabel
-              busyId={busyId}
-            />
-          ) : null}
         </>
       )}
 
-      <DayIdeas date={todayDate} title="Today's Notes" mode="touched" />
+      <DayIdeas date={todayDate} title="Today's Notes" mode="recent" />
 
       <TaskEditDialog
         open={Boolean(editing)}

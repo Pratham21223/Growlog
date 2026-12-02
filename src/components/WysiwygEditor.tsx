@@ -10,7 +10,7 @@ import {
 import { Crepe } from "@milkdown/crepe";
 import { Milkdown, MilkdownProvider, useEditor } from "@milkdown/react";
 import { editorViewCtx } from "@milkdown/kit/core";
-import { toggleMark } from "@milkdown/kit/prose/commands";
+import { selectAll, toggleMark } from "@milkdown/kit/prose/commands";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { insertImageCommand } from "@milkdown/kit/preset/commonmark";
 import { callCommand } from "@milkdown/kit/utils";
@@ -274,6 +274,9 @@ const EditorInner = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>(
             [Crepe.Feature.ImageBlock]: true,
           },
           featureConfigs: {
+            // Crepe's virtual cursor draws a second caret on top of the native
+            // ProseMirror caret in WebKitGTK, so keep only the real one.
+            [Crepe.Feature.Cursor]: { virtual: false },
             [Crepe.Feature.CodeMirror]: {
               languages: CODE_BLOCK_LANGUAGES,
               renderPreview: renderCodeBlockPreview,
@@ -336,6 +339,29 @@ const EditorInner = forwardRef<WysiwygEditorHandle, WysiwygEditorProps>(
 
       const onKeyDown = (event: KeyboardEvent) => {
         if (readOnlyRef.current) return;
+        const target = event.target as HTMLElement | null;
+        if (
+          target?.closest(
+            ".cm-editor, input, textarea, select, [contenteditable='false']",
+          )
+        ) {
+          return;
+        }
+        if (
+          (event.ctrlKey || event.metaKey) &&
+          !event.altKey &&
+          event.key.toLowerCase() === "a"
+        ) {
+          const editor = get();
+          if (!editor) return;
+          event.preventDefault();
+          editor.action((ctx) => {
+            const view = ctx.get(editorViewCtx);
+            selectAll(view.state, view.dispatch);
+            view.focus();
+          });
+          return;
+        }
         if (
           event.key !== "`" ||
           event.ctrlKey ||

@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
   Flag,
+  GripVertical,
   Pencil,
   Plus,
   Trash2,
@@ -52,6 +53,7 @@ export function TaskRow({
   onDragEnd,
   onDragOver,
   onDrop,
+  onPointerDragStart,
 }: {
   task: Task;
   busy?: boolean;
@@ -66,6 +68,7 @@ export function TaskRow({
   onDragEnd?: () => void;
   onDragOver?: (event: DragEvent<HTMLDivElement>) => void;
   onDrop?: (event: DragEvent<HTMLDivElement>) => void;
+  onPointerDragStart?: (event: React.PointerEvent<HTMLButtonElement>) => void;
 }) {
   const completed = Boolean(task.completedAt);
   const clickTimer = useRef<number | null>(null);
@@ -83,6 +86,7 @@ export function TaskRow({
 
   return (
     <div
+      data-task-id={task.id}
       draggable={canReorder}
       onClick={(event) => {
         if (busy || isControl(event.target) || didDragRef.current) return;
@@ -119,6 +123,20 @@ export function TaskRow({
         dragOver && "bg-accent-soft/25 ring-1 ring-inset ring-accent/30",
       )}
     >
+      {canReorder ? (
+        <button
+          type="button"
+          aria-label={`Reorder ${task.title}`}
+          title="Drag to reorder"
+          onPointerDown={onPointerDragStart}
+          onDragStart={(event) => event.preventDefault()}
+          onClick={(event) => event.stopPropagation()}
+          className="mt-0.5 flex h-7 w-7 shrink-0 touch-none cursor-grab items-center justify-center rounded-lg text-faint transition hover:bg-surface-2 hover:text-ink active:cursor-grabbing md:hidden"
+        >
+          <GripVertical className="h-3.5 w-3.5" />
+        </button>
+      ) : null}
+
       <button
         type="button"
         role="checkbox"
@@ -543,9 +561,9 @@ export function TaskSection({
 
   if (tasks.length === 0 && !empty) return null;
 
-  const drop = (targetId: string) => {
-    if (!onReorder || !dragId || dragId === targetId) return;
-    const from = tasks.findIndex((task) => task.id === dragId);
+  const moveTask = (fromId: string, targetId: string) => {
+    if (!onReorder || !fromId || fromId === targetId) return;
+    const from = tasks.findIndex((task) => task.id === fromId);
     const to = tasks.findIndex((task) => task.id === targetId);
     if (from < 0 || to < 0) return;
     const next = [...tasks];
@@ -553,6 +571,64 @@ export function TaskSection({
     next.splice(to, 0, moved);
     onReorder(next.map((task) => task.id));
   };
+
+  const drop = (targetId: string) => {
+    if (!dragId) return;
+    moveTask(dragId, targetId);
+  };
+
+  // HTML5 drag events never fire on touch screens. Start a pointer drag from
+  // the handle and use elementFromPoint so reordering works on phones too.
+  const beginPointerDrag =
+    (task: Task) => (event: React.PointerEvent<HTMLButtonElement>) => {
+      if (!onReorder || event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const pointerId = event.pointerId;
+      const startY = event.clientY;
+      let moved = false;
+      let target: string | null = null;
+      setDragId(task.id);
+
+      const onPointerMove = (moveEvent: PointerEvent) => {
+        if (moveEvent.pointerId !== pointerId) return;
+        if (!moved && Math.abs(moveEvent.clientY - startY) < 6) return;
+        moved = true;
+        moveEvent.preventDefault();
+        const element = document.elementFromPoint(
+          moveEvent.clientX,
+          moveEvent.clientY,
+        );
+        const row = element?.closest<HTMLElement>("[data-task-id]");
+        const next = row?.dataset.taskId ?? null;
+        if (next !== target) {
+          target = next;
+          setOverId(next);
+        }
+      };
+
+      const cleanup = () => {
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointercancel", onPointerCancel);
+        setDragId(null);
+        setOverId(null);
+      };
+
+      const onPointerUp = (upEvent: PointerEvent) => {
+        if (upEvent.pointerId !== pointerId) return;
+        cleanup();
+        if (moved && target) moveTask(task.id, target);
+      };
+
+      const onPointerCancel = () => cleanup();
+
+      window.addEventListener("pointermove", onPointerMove, {
+        passive: false,
+      });
+      window.addEventListener("pointerup", onPointerUp);
+      window.addEventListener("pointercancel", onPointerCancel);
+    };
 
   return (
     <section className="overflow-hidden rounded-2xl border border-line bg-surface">
@@ -612,6 +688,7 @@ export function TaskSection({
               setDragId(null);
               setOverId(null);
             }}
+            onPointerDragStart={beginPointerDrag(task)}
           />
         ))
       )}

@@ -3,6 +3,7 @@ import { ChevronRight } from "lucide-react";
 import {
   listNotesCreatedOn,
   listNotesTouchedOn,
+  listRecentNotes,
   type NoteSummary,
 } from "@/lib/api";
 import { navigate } from "@/lib/router";
@@ -23,7 +24,7 @@ function NoteRow({
   mode,
 }: {
   note: NoteSummary;
-  mode: "created" | "touched";
+  mode: "created" | "touched" | "recent";
 }) {
   return (
     <button
@@ -47,9 +48,17 @@ function NoteRow({
             {note.scopeName ?? "Default"}
           </span>
           <span>
-            {mode === "touched" ? "Updated" : "Created"}{" "}
+            {mode === "recent"
+              ? "Viewed"
+              : mode === "touched"
+                ? "Updated"
+                : "Created"}{" "}
             {formatCreatedTime(
-              mode === "touched" ? note.updatedAt : note.createdAt,
+              mode === "recent"
+                ? note.lastViewedAt ?? note.updatedAt
+                : mode === "touched"
+                  ? note.updatedAt
+                  : note.createdAt,
             )}
           </span>
         </div>
@@ -66,17 +75,28 @@ export function DayIdeas({
 }: {
   date: string;
   title?: string;
-  mode?: "created" | "touched";
+  mode?: "created" | "touched" | "recent";
 }) {
   const query = useQuery({
-    queryKey: ["notes", mode === "touched" ? "touched-on" : "created-on", date],
+    queryKey: ["notes", mode === "recent" ? "recent" : mode === "touched" ? "touched-on" : "created-on", date],
     queryFn: () =>
-      mode === "touched"
-        ? listNotesTouchedOn(date)
-        : listNotesCreatedOn(date),
+      mode === "recent"
+        ? listRecentNotes(5)
+        : mode === "touched"
+          ? listNotesTouchedOn(date)
+          : listNotesCreatedOn(date),
+    // Recently viewed notes change as the user reads them. A short cache keeps
+    // back-and-forth navigation instant without showing a stale list for long.
+    staleTime: mode === "recent" ? 15_000 : undefined,
   });
   const notes = query.data ?? [];
-  const heading = title ?? (isToday(date) ? "Today's Ideas" : "Ideas");
+  const heading =
+    title ??
+    (mode === "recent"
+      ? "Today's Notes"
+      : isToday(date)
+        ? "Today's Ideas"
+        : "Ideas");
 
   return (
     <section className="overflow-hidden rounded-2xl border border-line bg-surface">
@@ -99,7 +119,9 @@ export function DayIdeas({
         </p>
       ) : notes.length === 0 ? (
         <p className="px-4 py-3 text-[11px] text-faint">
-          {mode === "touched"
+          {mode === "recent"
+            ? "Open a note and it will appear here."
+            : mode === "touched"
             ? isToday(date)
               ? "No notes created or updated today yet."
               : "No notes touched on this day."
